@@ -201,8 +201,8 @@ function launchInstaller(file) {
   child.unref();
 }
 
-async function installUpdate(onProgress) {
-  const info = await checkUpdate();
+async function installUpdate(onProgress, confirmedInfo) {
+  const info = confirmedInfo || await checkUpdate();
   if (info.status === 'error') {
     return { ...info, launched: false, openedPage: false };
   }

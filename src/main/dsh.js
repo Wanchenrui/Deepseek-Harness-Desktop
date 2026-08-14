@@ -6,6 +6,10 @@ const EventEmitter = require('events');
 const { loadConfig, configPath } = require('./config');
 const { harnessRoot } = require('./paths');
 const { ensurePackagedHarness, harnessArchivePath } = require('./harness-extract');
+const {
+  commandLineMatchesRecord,
+  normalizeLoopbackHost,
+} = require('./security');
 
 const PORT_SCAN_RANGE = 50;
 
@@ -152,7 +156,7 @@ function isSelfPid(pid) {
   return pid === process.pid || pid === process.ppid;
 }
 
-function isSafeToKill(pid) {
+function isDshProcessImage(pid) {
   if (!pid || isSelfPid(pid)) {
     return false;
   }
@@ -164,7 +168,7 @@ function isSafeToKill(pid) {
 }
 
 function killTree(pid) {
-  if (!pid || !isSafeToKill(pid)) {
+  if (!pid || !isDshProcessImage(pid)) {
     return;
   }
   try {
@@ -195,17 +199,43 @@ function readPidFile() {
   if (!file || !fs.existsSync(file)) {
     return null;
   }
-  const pid = Number(fs.readFileSync(file, 'utf8').trim());
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  const text = fs.readFileSync(file, 'utf8').trim();
+  try {
+    const value = JSON.parse(text);
+    if (value
+      && value.version === 1
+      && Number.isInteger(value.pid)
+      && value.pid > 0
+      && Array.isArray(value.args)) {
+      return value;
+    }
+  } catch {
+    const legacyPid = Number(text);
+    return Number.isInteger(legacyPid) && legacyPid > 0
+      ? { version: 0, pid: legacyPid }
+      : null;
+  }
+  return null;
 }
 
-function writePidFile(pid) {
+function writePidFile(pid, launch) {
   const file = pidFilePath();
   if (!file || !pid) {
     return;
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, String(pid), 'utf8');
+  const record = {
+    version: 1,
+    pid,
+    command: launch.command,
+    args: launch.args,
+    host: launch.host,
+    port: launch.port,
+    startedAt: new Date().toISOString(),
+  };
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmp, file);
 }
 
 function clearPidFile() {
@@ -244,6 +274,17 @@ function processImageName(pid) {
   }
 }
 
+function processCommandLine(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return '';
+  }
+  if (process.platform === 'win32') {
+    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction SilentlyContinue; if ($p) { $p.CommandLine }`;
+    return execTimed('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 3000).trim();
+  }
+  return execTimed('ps', ['-p', String(pid), '-o', 'args='], 2000).trim();
+}
+
 function listeningPids(port) {
   const wanted = Number(port);
   if (!wanted) {
@@ -278,20 +319,20 @@ function listeningPids(port) {
   }
 }
 
-function killOwnedListeners(port) {
-  const self = process.pid;
-  let killed = 0;
-  for (const pid of listeningPids(port)) {
-    if (isSelfPid(pid) || pid === self) {
-      continue;
-    }
-    if (!isSafeToKill(pid)) {
-      continue;
-    }
-    killTree(pid);
-    killed += 1;
+function isRecordedDshProcess(record, host, port) {
+  return Boolean(record
+    && processAlive(record.pid)
+    && isDshProcessImage(record.pid)
+    && listeningPids(port).includes(record.pid)
+    && commandLineMatchesRecord(record, processCommandLine(record.pid), host, port));
+}
+
+async function waitForProcessExit(pid, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (processAlive(pid) && Date.now() < deadline) {
+    await sleep(100);
   }
-  return killed;
+  return !processAlive(pid);
 }
 
 function quoteWindowsCommand(command) {
@@ -365,13 +406,14 @@ async function probePort(host, port) {
   return { host, port, inUse: true, httpReady, baseUrl };
 }
 
-/**
- * Make `port` ours for this GUI process: stop a leftover dsh/node listener,
- * or hop to the next free port if something else is bound there.
- */
+/** Stop only the recorded desktop-owned listener, otherwise choose another port. */
 async function ensureOwnedPort(host, wantedPort, log = () => {}) {
+  const loopbackHost = normalizeLoopbackHost(host);
+  if (!loopbackHost) {
+    throw new Error(`桌面端只允许绑定 127.0.0.1 或 localhost，当前配置为 ${host}`);
+  }
   const wanted = Number(wantedPort) || 3080;
-  let probe = await probePort(host, wanted);
+  let probe = await probePort(loopbackHost, wanted);
   if (!probe.inUse) {
     clearPidFile();
     log(`端口 ${wanted} 空闲`);
@@ -379,11 +421,11 @@ async function ensureOwnedPort(host, wantedPort, log = () => {}) {
   }
 
   const previous = readPidFile();
-  if (previous && processAlive(previous) && isSafeToKill(previous)) {
-    log(`停止上次残留的 dsh（pid ${previous}）`);
-    killTree(previous);
-    await sleep(400);
-    probe = await probePort(host, wanted);
+  if (isRecordedDshProcess(previous, loopbackHost, wanted)) {
+    log(`停止上次由桌面端启动的 dsh（pid ${previous.pid}）`);
+    killTree(previous.pid);
+    await waitForProcessExit(previous.pid);
+    probe = await probePort(loopbackHost, wanted);
     if (!probe.inUse) {
       clearPidFile();
       return wanted;
@@ -391,19 +433,7 @@ async function ensureOwnedPort(host, wantedPort, log = () => {}) {
   }
   clearPidFile();
 
-  if (probe.httpReady) {
-    const killed = killOwnedListeners(wanted);
-    if (killed) {
-      log(`已结束占用 ${wanted} 的残留服务（${killed} 个进程）`);
-      await sleep(400);
-      probe = await probePort(host, wanted);
-      if (!probe.inUse) {
-        return wanted;
-      }
-    }
-  }
-
-  const next = await findFreePort(host, wanted + 1);
+  const next = await findFreePort(loopbackHost, wanted + 1);
   log(`端口 ${wanted} 仍被其他程序占用，改用 ${next}`);
   return next;
 }
@@ -471,7 +501,10 @@ class DshManager extends EventEmitter {
   }
 
   buildLaunch(config) {
-    const host = config.host || '127.0.0.1';
+    const host = normalizeLoopbackHost(config.host || '127.0.0.1');
+    if (!host) {
+      throw new Error(`桌面端只允许绑定 127.0.0.1 或 localhost，当前配置为 ${config.host}`);
+    }
     const port = Number(config.port) || 3080;
     const workspace = config.workspace;
     const nodeBin = resolveNodeBin(config);
@@ -601,7 +634,7 @@ class DshManager extends EventEmitter {
       this.log(`清理残留 dsh 进程（pid ${leftover}）`);
       this.child = null;
       killTree(leftover);
-      await sleep(300);
+      await waitForProcessExit(leftover);
     }
 
     const config = loadConfig();
@@ -643,7 +676,7 @@ class DshManager extends EventEmitter {
       });
       this.child = child;
       this.attachOutput(child);
-      writePidFile(child.pid);
+      writePidFile(child.pid, launch);
 
       child.on('error', (error) => {
         this.error = error.message;
@@ -684,7 +717,9 @@ class DshManager extends EventEmitter {
 
   async stop() {
     this.attached = false;
-    const pid = this.child?.pid || readPidFile();
+    const record = readPidFile();
+    const pid = this.child?.pid
+      || (isRecordedDshProcess(record, record?.host, record?.port) ? record.pid : null);
     if (pid) {
       this.setState('stopping');
       this.log(`停止 dsh（pid ${pid}）`);
@@ -697,14 +732,10 @@ class DshManager extends EventEmitter {
         await sleep(800);
       }
       killTree(pid);
+      await waitForProcessExit(pid);
     }
     this.child = null;
     clearPidFile();
-    const leftover = killOwnedListeners(this.port);
-    if (leftover) {
-      this.log(`已清理端口 ${this.port} 上的残留进程`);
-      await sleep(300);
-    }
     if (this.state !== 'idle') {
       this.setState('idle');
     }

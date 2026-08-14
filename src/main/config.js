@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 const { projectRoot } = require('./paths');
+const { publicConfig } = require('./public-config');
 
 const DEFAULTS = {
   workspace: '',
@@ -36,10 +37,15 @@ function readJson(file, fallback) {
 }
 
 function writeJson(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Windows 下继续依赖当前用户配置目录的 ACL。
+  }
 }
 
 function isUnsafeWorkspace(dir) {
@@ -99,16 +105,6 @@ function saveConfig(next) {
     githubToken: githubToken || '',
   });
   return merged;
-}
-
-function publicConfig(config) {
-  return {
-    ...config,
-    apiKey: config.apiKey ? '********' : '',
-    githubToken: config.githubToken ? '********' : '',
-    hasApiKey: Boolean(config.apiKey),
-    hasGithubToken: Boolean(config.githubToken),
-  };
 }
 
 module.exports = {

@@ -9,6 +9,11 @@ const { projectRoot, harnessRoot } = require('./paths');
 const { DROPPED, webProfileDir, PROFILE, listInstalledPlugins } = require('./plugins');
 const { resolveCommitSha } = require('./marketplace-catalog');
 const { parseAllowBuilds } = require('./marketplace-allowbuilds');
+const {
+  normalizeAllowBuildKeys,
+  parseGithubInstallSpec,
+  sanitizeEnvironment,
+} = require('./security');
 
 const ALLOW_HINT = /ignored build scripts|allowbuilds|approve-builds|blocked.*prepare|pnpm-workspace\.yaml/i;
 
@@ -70,13 +75,7 @@ function ensurePnpmShim(nodeBin) {
 }
 
 function pluginEnv(nodeBin) {
-  const config = loadConfig();
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.ELECTRON_NO_ASAR;
-  if (config.apiKey) {
-    env.DEEPSEEK_API_KEY = config.apiKey;
-  }
+  const env = sanitizeEnvironment(process.env);
   env.npm_config_update_notifier = 'false';
   env.CI = env.CI || '1';
   const extras = [];
@@ -193,23 +192,19 @@ function runPlugin(args, onProgress) {
 }
 
 function parseGithubSpec(spec) {
-  const match = /^github:([^/#]+)\/([^/#]+)(?:#(.+))?$/.exec(String(spec || '').trim());
-  if (!match) {
-    return null;
-  }
-  return { owner: match[1], repo: match[2], ref: match[3] || '' };
+  return parseGithubInstallSpec(spec);
 }
 
 async function pinInstallSpec(spec, token) {
   const parsed = parseGithubSpec(spec);
   if (!parsed) {
-    return spec;
+    return '';
   }
-  if (parsed.ref && /^[0-9a-f]{7,40}$/i.test(parsed.ref)) {
+  if (parsed.ref && /^[0-9a-f]{40}$/i.test(parsed.ref)) {
     return spec;
   }
   const sha = await resolveCommitSha(parsed.owner, parsed.repo, parsed.ref || 'HEAD', token);
-  return sha ? `github:${parsed.owner}/${parsed.repo}#${sha}` : spec;
+  return sha ? `github:${parsed.owner}/${parsed.repo}#${sha}` : '';
 }
 
 async function installPlugin(spec, options = {}) {
@@ -224,8 +219,15 @@ async function installPlugin(spec, options = {}) {
     options.onProgress({ phase: 'start', line: `正在安装 ${name}` });
   }
   const pinned = await pinInstallSpec(name, options.token);
-  if (options.allowBuilds?.length) {
-    allowBuildsInWorkspace(options.allowBuilds);
+  if (!pinned) {
+    return { ok: false, error: '无法把插件来源锁定到完整 Git commit' };
+  }
+  const allowBuilds = normalizeAllowBuildKeys(options.allowBuilds);
+  if (options.allowBuilds?.length && !allowBuilds.length) {
+    return { ok: false, error: 'allowBuilds key 无效' };
+  }
+  if (allowBuilds.length) {
+    allowBuildsInWorkspace(allowBuilds);
   }
   const result = await runPlugin(['add', pinned], options.onProgress);
   if (result.ok) {
@@ -254,6 +256,7 @@ module.exports = {
   parseAllowBuilds,
   allowBuildsInWorkspace,
   installPlugin,
+  pinInstallSpec,
   uninstallPlugin,
   resolveCli,
 };

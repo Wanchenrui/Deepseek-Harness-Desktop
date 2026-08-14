@@ -4,6 +4,8 @@
 
 基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 官方 Web UI 的 Electron 桌面壳。
 
+本分支是在 ChisaAlter 桌面版基础上构建的功率软件开发桌面：默认集成可扩展的「功率工作台」，同时加固 Web 渲染器、IPC、插件安装、进程清理与下载权限边界。完整边界见 [SECURITY.md](SECURITY.md)。
+
 不重做聊天界面：Electron 只负责窗口、托盘、工作区、API Key 和启动编排，对话、工具调用、审批还是官方 `dsh web`。第三方思考强度、识图模型兜底、主题和背景图这类地方补了一点。深度 GUI 爱好者，欢迎各种需求、建议和 PR。
 
 <p align="center">
@@ -14,6 +16,7 @@
 2.支持配置专门的识图模型，可以在主模型不能识图的时候（对就是你DeepSeek），调用识图模型来进行识图。
 3.支持自定义主题和背景图：浅/深两套色、毛玻璃、像素化、玻璃透明度都可以调。
 4.支持插件市场：浏览 GitHub [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，按分类筛选，一键安装 / 卸载到 web profile。
+5.支持功率软件工作台：会话概况、功率域导航、验证阶梯和安全边界分区均通过 Slot 插件扩展，不把设备写操作放进 UI。
 
 也欢迎有需求的朋友来提需求，或者提 PR。
 
@@ -24,17 +27,17 @@
 ## 特性
 
 - **无边框窗口 + 自绘标题栏**：可以拖动、双击最大化，最小化 / 最大化 / 关闭按钮齐全，标题栏背景跟随主题
-- **自动启动 Harness**：启动时检测 `127.0.0.1:3080` 端口——杀掉上次残留的 dsh 进程；被其他程序占用就自动跳到空闲端口
+- **自动启动 Harness**：启动时检测 `127.0.0.1:3080`；只有 PID、命令行和监听端口都与桌面记录吻合时才清理自有残留，其他程序占用时自动跳到空闲端口
 - **三重启动链**：优先跑 `vendor/deepseek-harness` 构建产物 → 本机 `dsh` → `npx @deepseek-ai/dsh`，总有一条能起来
 - **工作区自动注册**：启动时通过 RPC 把工作区目录注册进 Harness，不用手动建
 - **设置就是 Harness 设置**（`Ctrl+,`）：模型、插件、关于、检测更新和在线安装都在官方设置里
 - **托盘常驻**：显示窗口、设置、重启 Harness、退出
 - **自动更新**：有新版本时设置按钮旁出现绿色"有新版本"按钮，点击即可在线更新；设置 → 关于里也可手动检查 GitHub Releases
-- **API Key 独立存放**：`config.json` 与 `credentials.json` 分开，Key 通过 `DEEPSEEK_API_KEY` 注入 dsh 进程
+- **API Key 独立存放**：`config.json` 与 `credentials.json` 分开，Key 仅注入 dsh 进程；Web UI 只能看到“是否已配置”，不能读取原值
 - **第三方思考强度**：自定义 / 第三方模型可勾 Low / Medium / High / Very High / Extreme，输入栏里就能切推理等级
 - **识图模型兜底**：主模型（比如 DeepSeek）不支持图片时，先由专门的识图模型看图，再把描述交给主模型
 - **主题与背景图**：设置 → 外观里选内置主题或自己做一套；可铺背景图，毛玻璃、像素化、玻璃透明度都能调
-- **插件市场**：在设置 → 插件 →「插件市场」里，和插件配置、插件列表并排。菜单 / 托盘 / 标题栏 / `Ctrl+Shift+M` 会打开这一页。目录只认 GitHub [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，按界面、工作流、工具、通知、开发、学习分类；安装走官方 `dsh plugin --profile web add github:owner/repo`，装完会重启 Harness。git 安装会在本机执行仓库的 prepare 脚本，只装你信任的插件。GitHub API 被限流时可把 Token 写进这一页。
+- **插件市场**：在设置 → 插件 →「插件市场」里，和插件配置、插件列表并排。菜单 / 托盘 / 标题栏 / `Ctrl+Shift+M` 会打开这一页。目录只认 GitHub [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，安装前锁定完整 Git commit 并弹出原生确认；`allowBuilds` 构建脚本需二次确认。插件最终运行在 Harness 进程中，只安装你信任的仓库。
 
 ### 第三方思考强度
 

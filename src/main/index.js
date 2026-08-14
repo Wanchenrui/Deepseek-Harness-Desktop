@@ -8,6 +8,7 @@ const { ensureWorkspace } = require('./workspace-rpc');
 const { registerIpc } = require('./ipc');
 const { buildMenu } = require('./menu');
 const { createTray, showMain } = require('./tray');
+const { normalizeHarnessOrigin } = require('./security');
 const {
   createMainWindow,
   getMainWindow,
@@ -109,6 +110,14 @@ function quitApp() {
   app.quit();
 }
 
+function harnessMayUsePermission(webContents, permission, requestingOrigin) {
+  const expected = normalizeHarnessOrigin(dsh.baseUrl);
+  const actual = normalizeHarnessOrigin(requestingOrigin || webContents?.getURL());
+  return Boolean(expected)
+    && actual === expected
+    && permission === 'clipboard-sanitized-write';
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -145,10 +154,29 @@ if (!gotLock) {
       }
     });
 
-    session.defaultSession.on('will-download', (event, item) => {
-      const fileName = item.getFilename();
-      const dest = path.join(app.getPath('downloads'), fileName);
-      item.setSavePath(dest);
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => (
+      harnessMayUsePermission(webContents, permission, requestingOrigin)
+    ));
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      callback(harnessMayUsePermission(webContents, permission, details?.requestingUrl));
+    });
+
+    session.defaultSession.on('will-download', (_event, item) => {
+      item.pause();
+      const fileName = path.basename(item.getFilename() || 'download');
+      dialog.showSaveDialog(getMainWindow() || undefined, {
+        title: '保存下载文件',
+        defaultPath: path.join(app.getPath('downloads'), fileName),
+      }).then((result) => {
+        if (result.canceled || !result.filePath) {
+          item.cancel();
+          return;
+        }
+        item.setSavePath(result.filePath);
+        if (item.canResume()) {
+          item.resume();
+        }
+      }).catch(() => item.cancel());
     });
 
     globalShortcut.register('CommandOrControl+Shift+I', () => {

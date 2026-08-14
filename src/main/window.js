@@ -1,9 +1,67 @@
 const { BrowserWindow, shell, nativeImage } = require('electron');
+const { pathToFileURL } = require('url');
 const { rendererFile, assetFile, preloadFile } = require('./paths');
 const { windowChrome, attachIntegratedChrome, hideNativeMenu, prepareHarnessChrome } = require('./chrome');
+const {
+  classifyRendererUrl,
+  isExternalUrl,
+  normalizeHarnessOrigin,
+} = require('./security');
 
 let mainWindow = null;
 let marketplaceWindow = null;
+let harnessOrigin = '';
+
+function rendererPages() {
+  return {
+    bootUrl: pathToFileURL(rendererFile('boot.html')).href,
+    marketplaceUrl: pathToFileURL(rendererFile('marketplace/index.html')).href,
+    harnessOrigin,
+  };
+}
+
+function rendererRole(event) {
+  const frame = event?.senderFrame;
+  if (!frame || !event.sender || frame.parent) {
+    return null;
+  }
+  return classifyRendererUrl(frame.url, rendererPages());
+}
+
+function requireRendererRole(event, allowed) {
+  const role = rendererRole(event);
+  if (!role || !allowed.includes(role)) {
+    throw new Error('Desktop shell IPC denied for this document');
+  }
+  return role;
+}
+
+function openExternal(url) {
+  if (isExternalUrl(url)) {
+    void shell.openExternal(url);
+  }
+}
+
+function attachNavigationPolicy(win, allowedRoles) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
+
+  const guard = (event, url) => {
+    const role = classifyRendererUrl(url, rendererPages());
+    const currentRole = classifyRendererUrl(win.webContents.getURL(), rendererPages());
+    const returningToBoot = role === 'boot' && currentRole === 'harness';
+    if (role && allowedRoles.includes(role) && !returningToBoot) {
+      return;
+    }
+    event.preventDefault();
+    openExternal(url);
+  };
+  win.webContents.on('will-navigate', guard);
+  win.webContents.on('will-redirect', guard);
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+}
 
 function iconImage() {
   const png = nativeImage.createFromPath(assetFile('icon.png'));
@@ -33,6 +91,9 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      navigateOnDragDrop: false,
       spellcheck: false,
     },
   });
@@ -43,21 +104,7 @@ function createMainWindow() {
     mainWindow.show();
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
-
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const current = mainWindow.webContents.getURL();
-    const sameApp = url.startsWith('file:') || url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost');
-    if (!sameApp && url !== current) {
-      event.preventDefault();
-      shell.openExternal(url);
-    }
-  });
+  attachNavigationPolicy(mainWindow, ['boot', 'harness']);
 
   return mainWindow;
 }
@@ -68,10 +115,16 @@ function getMainWindow() {
 
 function showBoot() {
   const win = createMainWindow();
+  harnessOrigin = '';
   return win.loadFile(rendererFile('boot.html'));
 }
 
 function showHarness(baseUrl) {
+  const origin = normalizeHarnessOrigin(baseUrl);
+  if (!origin) {
+    throw new Error(`Harness must use an exact loopback HTTP origin: ${baseUrl}`);
+  }
+  harnessOrigin = origin;
   const win = createMainWindow();
   prepareHarnessChrome(win);
   return win.loadURL(baseUrl);
@@ -91,7 +144,8 @@ function showMain() {
 }
 
 function isHarnessLoaded(win) {
-  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\b/i.test(win?.webContents.getURL() || '');
+  return Boolean(harnessOrigin)
+    && classifyRendererUrl(win?.webContents.getURL(), rendererPages()) === 'harness';
 }
 
 function openHarnessSettings(sectionId) {
@@ -152,6 +206,9 @@ function openMarketplaceWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      navigateOnDragDrop: false,
       spellcheck: false,
     },
   });
@@ -164,12 +221,7 @@ function openMarketplaceWindow() {
   marketplaceWindow.on('closed', () => {
     marketplaceWindow = null;
   });
-  marketplaceWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
+  attachNavigationPolicy(marketplaceWindow, ['marketplace']);
   marketplaceWindow.loadFile(rendererFile('marketplace/index.html'));
   return marketplaceWindow;
 }
@@ -217,8 +269,7 @@ function sendToBoot(channel, payload) {
   if (!win) {
     return;
   }
-  const url = win.webContents.getURL();
-  if (url.startsWith('file:') && url.includes('boot.html')) {
+  if (classifyRendererUrl(win.webContents.getURL(), rendererPages()) === 'boot') {
     win.webContents.send(channel, payload);
   }
 }
@@ -233,4 +284,6 @@ module.exports = {
   openMarketplace,
   sendToBoot,
   iconImage,
+  rendererRole,
+  requireRendererRole,
 };
