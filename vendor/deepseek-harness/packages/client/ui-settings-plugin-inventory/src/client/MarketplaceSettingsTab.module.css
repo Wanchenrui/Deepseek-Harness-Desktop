@@ -323,6 +323,9 @@
 }
 
 .sheet {
+  /* 弹窗自身滚动，滑块需跟随高层表面而非继承基础层颜色。 */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   position: relative;
   z-index: 1;
   display: flex;
