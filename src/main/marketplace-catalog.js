@@ -10,7 +10,7 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 const PROBE_CONCURRENCY = 8;
-const USER_AGENT = 'Deepseek-Harness-Desktop';
+const USER_AGENT = 'DeepSeek-Harness-Power-Desktop';
 
 function cachePath() {
   return path.join(app.getPath('userData'), 'marketplace-cache.json');

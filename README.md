@@ -1,4 +1,4 @@
-# Deepseek-Harness-Desktop
+# DeepSeek Harness Power Desktop
 
 中文 · [English](README.en.md)
 
@@ -9,7 +9,7 @@
 不重做聊天界面：Electron 只负责窗口、托盘、工作区、API Key 和启动编排，对话、工具调用、审批还是官方 `dsh web`。第三方思考强度、识图模型兜底、主题和背景图这类地方补了一点。深度 GUI 爱好者，欢迎各种需求、建议和 PR。
 
 <p align="center">
-  <img src="assets/screenshot-home.png" alt="Deepseek-Harness-Desktop" width="920" />
+  <img src="assets/screenshot-home.png" alt="DeepSeek Harness Power Desktop" width="920" />
 </p>
 目前已开发功能：
 1.支持第三方模型设置思考强度。
@@ -83,7 +83,7 @@
 
 ## 安装
 
-只想用的话，去 [Releases](https://github.com/ChisaAlter/Deepseek-Harness-Desktop/releases) 下载最新的 NSIS 安装包（`Deepseek-Harness-Desktop-Setup-x.y.z.exe`），装完不需要本机 Node 环境。
+只想用的话，去 [Releases](https://github.com/Wanchenrui/Deepseek-Harness-Desktop/releases) 下载最新的 NSIS 安装包（`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`），装完不需要本机 Node 环境。
 
 目前只提供 Windows x64 安装包；macOS / Linux 请从源码运行，官方打包暂未提供。
 
@@ -92,7 +92,7 @@
 Windows 10+，Node 22.19+ / 24+，pnpm 11。
 
 ```powershell
-git clone https://github.com/ChisaAlter/Deepseek-Harness-Desktop.git
+git clone https://github.com/Wanchenrui/Deepseek-Harness-Desktop.git
 cd Deepseek-Harness-Desktop
 npm install
 npm run setup:harness
@@ -136,7 +136,7 @@ Harness 源码已随仓库自带（`vendor/deepseek-harness`），第一次 `set
 npm run dist
 ```
 
-产物在 `dist/`：NSIS 安装包（`Deepseek-Harness-Desktop-Setup-x.y.z.exe`）。打包时会把 `vendor/deepseek-harness` 解引用复制进 `resources/`，并捆绑一个 `node.exe`——装完不依赖本机 Node 环境。安装包里的 Web UI 若想用官方 Web UI，需要 dsh 构建产物齐全（`apps/cli/lib/bin.js` + `apps/web/dist/index.html`）。
+产物在 `dist/`：NSIS 安装包（`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`）。打包时会把 `vendor/deepseek-harness` 解引用复制进 `resources/`，并捆绑一个 `node.exe`——装完不依赖本机 Node 环境。安装包里的 Web UI 若想用官方 Web UI，需要 dsh 构建产物齐全（`apps/cli/lib/bin.js` + `apps/web/dist/index.html`）。
 
 ### CI 打包（推荐）
 

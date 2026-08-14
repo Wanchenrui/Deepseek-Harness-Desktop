@@ -126,8 +126,8 @@ if (!gotLock) {
     showMain();
   });
 
-  app.setName('Deepseek-Harness-Desktop');
-  app.setAppUserModelId('ai.deepseek.harness.gui');
+  app.setName('DeepSeek Harness Power Desktop');
+  app.setAppUserModelId('io.github.wanchenrui.deepseek-harness-power-desktop');
 
   app.whenReady().then(async () => {
     const config = loadConfig();

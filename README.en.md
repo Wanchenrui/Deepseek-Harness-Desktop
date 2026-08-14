@@ -1,13 +1,15 @@
-# Deepseek-Harness-Desktop
+# DeepSeek Harness Power Desktop
 
 [中文](README.md) · English
 
 An Electron desktop shell on top of the official [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web UI.
 
+This power-software desktop fork is based on ChisaAlter's shell. It bundles the extensible Power Workbench and hardens renderer, IPC, plugin-install, process-ownership, permission, and download boundaries; see [SECURITY.md](SECURITY.md).
+
 No custom chat UI: Electron owns the window, tray, workspace, API key, and launch orchestration. Chat, tool calls, and approvals stay the official `dsh web`. A few small tweaks around third-party thinking intensity, a vision fallback model, themes and wallpapers, and the like. I just really like GUIs — issues, suggestions, and PRs are all welcome.
 
 <p align="center">
-  <img src="assets/screenshot-home.png" alt="Deepseek-Harness-Desktop" width="920" />
+  <img src="assets/screenshot-home.png" alt="DeepSeek Harness Power Desktop" width="920" />
 </p>
 
 ## WeChat group
@@ -79,7 +81,7 @@ A wallpaper sits behind the whole UI. Once set, frost, pixelation, and glass opa
 
 ## Install
 
-Just want to use it? Grab the latest NSIS installer (`Deepseek-Harness-Desktop-Setup-x.y.z.exe`) from [Releases](https://github.com/ChisaAlter/Deepseek-Harness-Desktop/releases) — no local Node required.
+Just want to use it? Grab the latest NSIS installer (`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`) from [Releases](https://github.com/Wanchenrui/Deepseek-Harness-Desktop/releases) — no local Node required.
 
 Only Windows x64 packages are published for now; on macOS / Linux, run from source — official packaging is not provided yet.
 
@@ -88,7 +90,7 @@ Only Windows x64 packages are published for now; on macOS / Linux, run from sour
 Windows 10+, Node 22.19+ / 24+, pnpm 11. Get an API key from [DeepSeek](https://platform.deepseek.com/).
 
 ```powershell
-git clone https://github.com/ChisaAlter/Deepseek-Harness-Desktop.git
+git clone https://github.com/Wanchenrui/Deepseek-Harness-Desktop.git
 cd Deepseek-Harness-Desktop
 npm install
 npm run setup:harness
@@ -132,7 +134,7 @@ Build locally:
 npm run dist
 ```
 
-Output lands in `dist/`: an NSIS installer (`Deepseek-Harness-Desktop-Setup-x.y.z.exe`). Packaging dereferences `vendor/deepseek-harness` into `resources/` and bundles a `node.exe`, so the installed app doesn't need a local Node. A full build requires the dsh artifacts (`apps/cli/lib/bin.js` + `apps/web/dist/index.html`).
+Output lands in `dist/`: an NSIS installer (`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`). Packaging dereferences `vendor/deepseek-harness` into `resources/` and bundles a `node.exe`, so the installed app doesn't need a local Node. A full build requires the dsh artifacts (`apps/cli/lib/bin.js` + `apps/web/dist/index.html`).
 
 ### CI builds (recommended)
 

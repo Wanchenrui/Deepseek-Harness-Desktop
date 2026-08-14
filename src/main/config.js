@@ -59,7 +59,7 @@ function isUnsafeWorkspace(dir) {
 
 function defaultWorkspace() {
   if (app.isPackaged) {
-    return path.join(app.getPath('documents'), 'Deepseek-Harness-Desktop');
+    return path.join(app.getPath('documents'), 'DeepSeek-Harness-Power-Desktop');
   }
   return projectRoot();
 }

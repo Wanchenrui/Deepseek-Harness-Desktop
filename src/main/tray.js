@@ -18,7 +18,7 @@ function createTray({ onRestart, onQuit }) {
   }
 
   tray = new Tray(image && !image.isEmpty() ? image : nativeImage.createEmpty());
-  tray.setToolTip('Deepseek-Harness-Desktop');
+  tray.setToolTip('DeepSeek Harness Power Desktop');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示窗口', click: () => showMain() },
     { label: '设置…', click: () => { openHarnessSettings(); } },

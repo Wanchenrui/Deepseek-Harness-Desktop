@@ -1,9 +1,9 @@
 {
-  "name": "deepseek-harness-desktop",
-  "productName": "Deepseek-Harness-Desktop",
-  "version": "0.1.2",
-  "description": "Electron desktop shell for DeepSeek Harness Web UI",
-  "author": "Chisa",
+  "name": "deepseek-harness-power-desktop",
+  "productName": "DeepSeek Harness Power Desktop",
+  "version": "0.2.0",
+  "description": "Extensible DeepSeek Harness desktop for power-software engineering",
+  "author": "Wanchenrui; based on ChisaAlter/Deepseek-Harness-Desktop",
   "license": "MIT",
   "main": "src/main/index.js",
   "private": true,
@@ -26,9 +26,9 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "ai.deepseek.harness.gui",
-    "productName": "Deepseek-Harness-Desktop",
-    "copyright": "MIT",
+    "appId": "io.github.wanchenrui.deepseek-harness-power-desktop",
+    "productName": "DeepSeek Harness Power Desktop",
+    "copyright": "Copyright © 2026 Wanchenrui and contributors",
     "directories": {
       "output": "dist"
     },
@@ -63,8 +63,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Deepseek-Harness-Desktop",
-      "artifactName": "Deepseek-Harness-Desktop-Setup-${version}.${ext}"
+      "shortcutName": "DeepSeek Harness Power Desktop",
+      "artifactName": "DeepSeek-Harness-Power-Desktop-Setup-${version}.${ext}"
     }
   }
 }

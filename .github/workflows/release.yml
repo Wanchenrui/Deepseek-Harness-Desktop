@@ -43,10 +43,10 @@ jobs:
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DeepSeek-Harness-windows-x64
+          name: DeepSeek-Harness-Power-Desktop-windows-x64
           path: |
-            dist/Deepseek-Harness-Desktop-Setup-*.exe
-            dist/Deepseek-Harness-Desktop-Setup-*.exe.blockmap
+            dist/DeepSeek-Harness-Power-Desktop-Setup-*.exe
+            dist/DeepSeek-Harness-Power-Desktop-Setup-*.exe.blockmap
           if-no-files-found: error
 
       - name: Publish GitHub Release (tag only)
@@ -56,8 +56,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/Deepseek-Harness-Desktop-Setup-*.exe \
-            dist/Deepseek-Harness-Desktop-Setup-*.exe.blockmap \
-            --title "Deepseek-Harness-Desktop $GITHUB_REF_NAME" \
+            dist/DeepSeek-Harness-Power-Desktop-Setup-*.exe \
+            dist/DeepSeek-Harness-Power-Desktop-Setup-*.exe.blockmap \
+            --title "DeepSeek Harness Power Desktop $GITHUB_REF_NAME" \
             --generate-notes \
             --latest
