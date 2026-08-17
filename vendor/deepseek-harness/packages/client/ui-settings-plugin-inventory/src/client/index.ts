@@ -49,16 +49,20 @@ export function apply(ctx: ClientContext): void {
   }, PluginInventorySettingsTab))
 
   const shell = desktopShell()
-  if (shell?.listMarketplace && shell.listInstalledPlugins && shell.installPlugin && shell.uninstallPlugin) {
+  const listMarketplace = shell?.listMarketplace
+  const listInstalledPlugins = shell?.listInstalledPlugins
+  const installPlugin = shell?.installPlugin
+  const uninstallPlugin = shell?.uninstallPlugin
+  if (listMarketplace && listInstalledPlugins && installPlugin && uninstallPlugin) {
     const market: MarketplaceSettingsTabInjected = {
-      listMarketplace: (options) => shell.listMarketplace!(options),
-      listInstalled: () => shell.listInstalledPlugins!(),
-      installPlugin: (spec, options) => shell.installPlugin!(spec, options),
-      uninstallPlugin: (name) => shell.uninstallPlugin!(name),
-      openExternal: (url) => shell.openExternal?.(url) ?? Promise.resolve(false),
+      listMarketplace: options => listMarketplace(options),
+      listInstalled: () => listInstalledPlugins(),
+      installPlugin: (spec, options) => installPlugin(spec, options),
+      uninstallPlugin: name => uninstallPlugin(name),
+      openExternal: url => shell.openExternal?.(url) ?? Promise.resolve(false),
       saveGithubToken: async (token) => { await shell.saveConfig?.({ githubToken: token }) },
       hasGithubToken: async () => Boolean((await shell.getConfig?.())?.hasGithubToken),
-      onProgress: (handler) => shell.onPluginProgress?.(handler) ?? (() => {}),
+      onProgress: handler => shell.onPluginProgress?.(handler) ?? (() => {}),
     }
     ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
       name: 'settings.plugins.tab',

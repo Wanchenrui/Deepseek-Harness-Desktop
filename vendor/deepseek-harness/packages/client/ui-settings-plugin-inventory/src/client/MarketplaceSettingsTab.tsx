@@ -62,7 +62,7 @@ function categoryLabel(
   return categories?.find(row => row.id === id)?.label ?? t('marketOther')
 }
 
-function starCount(item: MarketplaceItem): number {
+function starCount(item: { stars: unknown }): number {
   const n = Number(item.stars)
   return Number.isFinite(n) ? n : 0
 }
@@ -134,7 +134,7 @@ export function MarketplaceSettingsTab({
       if (next.length > 0) {
         setItems(next)
         setCategories(catalog.categories ?? [])
-        setDetail((current) => current ? next.find(item => item.id === current.id) ?? current : null)
+        setDetail(current => current ? next.find(item => item.id === current.id) ?? current : null)
       }
       setWarning(catalog.warning ?? '')
       setInstalled(new Map((profile.plugins ?? []).map(row => [row.name, row.spec])))
@@ -307,7 +307,7 @@ export function MarketplaceSettingsTab({
       {!busy && visible.length === 0 && (items.length > 0 || !warning) ? <p className={css.status}>{t('marketEmpty')}</p> : null}
       {visible.length > 0 ? (
         <div className={css.masonry}>
-          {[0, 1].map((column) => (
+          {[0, 1].map(column => (
             <ul key={column} className={css.masonryCol} data-market-col={column}>
               {visible.filter((_, index) => index % 2 === column).map((item) => {
                 const name = installedName(item, installed)
