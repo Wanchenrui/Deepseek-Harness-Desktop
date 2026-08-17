@@ -1,8 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const { projectRoot } = require('./paths');
+const { installationOwnedRoots } = require('./paths');
 const { publicConfig } = require('./public-config');
+const { assertWorkspaceDisjointFromInstallation } = require('./workspace-ownership');
 
 const DEFAULTS = {
   workspace: '',
@@ -48,20 +49,12 @@ function writeJson(file, data) {
   }
 }
 
-function isUnsafeWorkspace(dir) {
-  if (!app.isPackaged || !dir) {
-    return false;
-  }
-  const resources = path.normalize(process.resourcesPath);
-  const resolved = path.normalize(dir);
-  return resolved === resources || resolved.startsWith(`${resources}${path.sep}`);
+function assertWorkspaceOutsideInstallation(dir) {
+  return assertWorkspaceDisjointFromInstallation(dir, installationOwnedRoots());
 }
 
 function defaultWorkspace() {
-  if (app.isPackaged) {
-    return path.join(app.getPath('documents'), 'DeepSeek-Harness-Power-Desktop');
-  }
-  return projectRoot();
+  return path.join(app.getPath('documents'), 'DeepSeek-Harness-Power-Desktop');
 }
 
 function loadConfig() {
@@ -74,7 +67,7 @@ function loadConfig() {
     baseUrl: typeof creds.baseUrl === 'string' ? creds.baseUrl : stored.baseUrl || '',
     githubToken: typeof creds.githubToken === 'string' ? creds.githubToken : stored.githubToken || '',
   };
-  if (!config.workspace || isUnsafeWorkspace(config.workspace)) {
+  if (!config.workspace) {
     config.workspace = defaultWorkspace();
   }
   if (config.locale !== 'en' && config.locale !== 'zh') {
@@ -95,6 +88,7 @@ function saveConfig(next) {
     merged.apiKey = current.apiKey;
   }
   merged.locale = merged.locale === 'en' ? 'en' : 'zh';
+  merged.workspace = assertWorkspaceOutsideInstallation(merged.workspace);
   delete merged.pluginSubagent;
   delete merged.pluginGenUi;
   const { apiKey, baseUrl, githubToken, ...publicLayer } = merged;
@@ -113,5 +107,6 @@ module.exports = {
   saveConfig,
   publicConfig,
   defaultWorkspace,
+  assertWorkspaceOutsideInstallation,
   configPath,
 };

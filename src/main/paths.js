@@ -16,6 +16,15 @@ function harnessRoot() {
   return path.join(projectRoot(), 'vendor', 'deepseek-harness');
 }
 
+function installationOwnedRoots() {
+  const roots = [projectRoot(), harnessRoot()];
+  if (app.isPackaged) {
+    const { extractedHarnessRoot } = require('./harness-extract');
+    roots.push(process.resourcesPath, extractedHarnessRoot());
+  }
+  return [...new Set(roots)];
+}
+
 function rendererFile(name) {
   return path.join(__dirname, '..', 'renderer', name);
 }
@@ -31,6 +40,7 @@ function preloadFile() {
 module.exports = {
   projectRoot,
   harnessRoot,
+  installationOwnedRoots,
   rendererFile,
   assetFile,
   preloadFile,

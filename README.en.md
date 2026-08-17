@@ -4,9 +4,9 @@
 
 An Electron desktop shell on top of the official [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web UI.
 
-This power-software desktop fork is based on ChisaAlter's shell. It bundles the extensible Power Workbench and hardens renderer, IPC, plugin-install, process-ownership, permission, and download boundaries; see [SECURITY.md](SECURITY.md).
+This power-software desktop fork is based on ChisaAlter's shell. It bundles the extensible Power Workbench and hardens renderer, IPC, sealed-profile, process-ownership, permission, and download boundaries; see [SECURITY.md](SECURITY.md).
 
-No custom chat UI: Electron owns the window, tray, workspace, API key, and launch orchestration. Chat, tool calls, and approvals stay the official `dsh web`. A few small tweaks around third-party thinking intensity, a vision fallback model, themes and wallpapers, and the like. I just really like GUIs — issues, suggestions, and PRs are all welcome.
+No custom chat UI: Electron owns the window, tray, workspace, API key, and launch orchestration, and always boots the official Web UI through `dsh --profile power`. A few small tweaks around third-party thinking intensity, a vision fallback model, themes and wallpapers, and the like. I just really like GUIs — issues, suggestions, and PRs are all welcome.
 
 <p align="center">
   <img src="assets/screenshot-home.png" alt="DeepSeek Harness Power Desktop" width="920" />
@@ -26,16 +26,16 @@ Scan to join: tips, troubleshooting, and feature requests.
 
 - **Frameless window with a custom title bar**: draggable, double-click to maximize, working minimize / maximize / close buttons, background follows the theme
 - **Automatic Harness launch**: probes `127.0.0.1:3080` on startup — kills leftover dsh processes from a previous run, or hops to a free port if something else is bound there
-- **Three-stage launch chain**: bundled build in `vendor/deepseek-harness` → local `dsh` → `npx @deepseek-ai/dsh`; one of them will come up
-- **Auto workspace registration**: registers the workspace directory into Harness over RPC at boot, no manual setup
-- **Settings are Harness settings** (`Ctrl+,`): models, plugins, About, update check, and online install all live in the official settings panel
+- **Three-stage launch chain**: bundled build in `vendor/deepseek-harness` → local `dsh` → `npx @deepseek-ai/dsh`; all three routes boot the sealed `power` profile
+- **Auto workspace registration**: registers the canonical workspace directory into Harness over RPC at boot, no manual setup; a workspace equal to, containing, or contained by bundled/source installation roots is rejected before directory creation or Harness launch
+- **Settings are Harness settings** (`Ctrl+,`): models, sealed plugin configuration, About, and update checks all live in the official settings panel
 - **System tray**: show window, settings, restart Harness, quit
 - **Auto-update**: a green "Update available" button appears beside Settings when a newer release exists — one click updates online; Settings → About still offers a manual check
 - **API key stored separately**: `config.json` and `credentials.json` are split; the key is injected into the dsh process via `DEEPSEEK_API_KEY`
 - **Third-party thinking intensity**: custom / third-party models can enable Low / Medium / High / Very High / Extreme; the composer then lets you pick a reasoning level
 - **Vision fallback model**: when the main model (DeepSeek included) cannot see images, a dedicated vision model describes the picture first, then the main model works from that description
 - **Themes and wallpaper**: Settings → Appearance — pick a built-in family or author your own; drop a wallpaper behind the UI and tune frost, pixelation, and glass opacity
-- **Plugin marketplace**: Settings → Plugins → Marketplace, beside Plugin configuration and Plugin list. Menu / tray / title-bar / `Ctrl+Shift+M` open that tab. Catalog is only the GitHub [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic, grouped into UI, workflow, tools, notifications, development, and learning. Install uses official `dsh plugin --profile web add github:owner/repo` and restarts Harness. Git installs run the repo's prepare script on this machine — only install plugins you trust. If GitHub rate-limits you, save a token on that tab.
+- **Read-only plugin catalog**: Settings → Plugins → Marketplace, beside Plugin configuration and Plugin list. Menu / tray / title-bar / `Ctrl+Shift+M` open that tab. The catalog browses the GitHub [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic. The preload exposes no install/remove methods, and both mutation IPC endpoints fail closed. If GitHub rate-limits you, save a token on that tab.
 
 ### Third-party thinking intensity
 
@@ -112,7 +112,7 @@ The Harness source ships with the repo (`vendor/deepseek-harness`); the first `s
 
 ## How it's wired
 
-Upstream lives in `vendor/deepseek-harness`; we boot the built `dsh web` (default `127.0.0.1:3080`). Launch order: integrated source build → local `dsh` → `npx`. Once the service is reachable, the window loads the Web UI and registers the workspace.
+Upstream lives in `vendor/deepseek-harness`; the source, local `dsh`, and `npx` launch routes all run `dsh --profile power --host 127.0.0.1 --port 3080`. Development defaults to an independent workspace below Documents. Before any directory creation, runtime extraction, spawn, or RPC registration, Desktop resolves the workspace canonically and rejects overlap in either direction with the source tree, bundled Harness, packaged resources, or extracted runtime. Once the service is reachable, the window loads the Web UI and registers that same validated canonical path.
 
 Custom / third-party providers go through the pi-ai adapter. You can tick thinking intensity on a model (low / medium / high / xhigh / max); that lands in `reasoningEfforts` and shows up in the composer. When the main model cannot see images, a dedicated vision model can describe the picture first. Theme families, wallpaper, and glass opacity live in the `ui-theme` section of `$DSH_HOME/settings.yaml`. Official DeepSeek defaults are left alone.
 
@@ -134,11 +134,11 @@ Build locally:
 npm run dist
 ```
 
-Output lands in `dist/`: an NSIS installer (`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`). Packaging dereferences `vendor/deepseek-harness` into `resources/` and bundles a `node.exe`, so the installed app doesn't need a local Node. A full build requires the dsh artifacts (`apps/cli/lib/bin.js` + `apps/web/dist/index.html`).
+Output lands in `dist/`: an NSIS installer (`DeepSeek-Harness-Power-Desktop-Setup-x.y.z.exe`). The `afterPack` hook materializes the checked-in Power Desktop runtime manifest from the frozen shared lockfile as an injected, hoisted production tree. Only the current packaging process may create that closure in the system temporary directory; external closure injection such as `DSH_DEPLOY_DIR` is rejected. Before and after assembly it uses exact-byte comparisons to bind the current manifest, shared lockfile, CLI, and Web build output. It also rejects missing root peers, unresolved lifecycle scripts, virtual-store package entries, and filesystem links, while preserving conflicting versions in nested `node_modules`. The hook overlays the built CLI and Web frontend, writes a path-and-size inventory for the complete runtime tree without content hashes, explicitly checks the current-platform ripgrep executable package, archives the runtime as one tar, and bundles Node.js plus pnpm, so the installed app doesn't depend on a local Node installation. A packaged launch accepts only that bundled Node executable; it ignores a stale `config.nodeBin` and fails closed if the bundled executable is absent. On first launch the archive is extracted into a unique sibling of the version directory and checked for a link-free structure, bundle patches, runtime exports, CLI/Web assets, the full-tree inventory, and the production dependency closure. Its completion marker is bound to a random release identifier from this exact installer before atomic publication, so a same-version rebuild, interruption, or full disk cannot make an old or partial runtime acceptable on the next launch. A full build requires `apps/cli/lib/bin.js` and `apps/web/dist/index.html` under the vendored Harness.
 
 ### CI builds (recommended)
 
-Shipping the ~1.4 GB vendored harness into the installer makes local builds slow. Use the GitHub Actions workflow (`.github/workflows/release.yml`) instead:
+Runtime deployment and maximum installer compression remain disk- and CPU-intensive. Use the GitHub Actions workflow (`.github/workflows/release.yml`) for repeatable release builds:
 
 - **Manual build**: Actions page → Build Windows Installer → Run workflow; grab the installers from the artifacts
 - **Auto release**: pushing a `v*` tag (e.g. `v0.1.0`) builds and publishes a GitHub Release automatically

@@ -3,9 +3,14 @@ const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const EventEmitter = require('events');
-const { loadConfig, configPath } = require('./config');
+const { loadConfig, configPath, assertWorkspaceOutsideInstallation } = require('./config');
 const { harnessRoot } = require('./paths');
 const { ensurePackagedHarness, harnessArchivePath } = require('./harness-extract');
+const {
+  PID_RECORD_VERSION,
+  POWER_PROFILE,
+  powerProfileArgs,
+} = require('../shared/power-product');
 const {
   commandLineMatchesRecord,
   normalizeLoopbackHost,
@@ -52,28 +57,52 @@ function isUsableNode(bin) {
   return true;
 }
 
-function bundledNodeBin() {
+function isBundledNode(bin) {
+  if (!bin) {
+    return false;
+  }
+  const basename = path.basename(bin).toLowerCase();
+  if (basename !== 'node.exe' && basename !== 'node') {
+    return false;
+  }
+  try {
+    const stat = fs.lstatSync(bin);
+    return stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function packagedRuntime() {
   try {
     const { app } = require('electron');
     if (!app.isPackaged) {
       return null;
     }
-    return firstExisting([
-      path.join(process.resourcesPath, 'node.exe'),
-      path.join(process.resourcesPath, 'node'),
-    ]);
+    return { resourcesPath: process.resourcesPath };
   } catch {
     return null;
   }
 }
 
-function resolveNodeBin(config) {
+function bundledNodeBin(runtime) {
+  if (!runtime || !runtime.resourcesPath) {
+    return null;
+  }
+  return firstExisting([
+    path.join(runtime.resourcesPath, 'node.exe'),
+    path.join(runtime.resourcesPath, 'node'),
+  ]);
+}
+
+function resolveNodeBin(config, runtime = packagedRuntime()) {
+  if (runtime) {
+    const bundled = bundledNodeBin(runtime);
+    // 安装目录名称不影响随附 Node 的身份；打包态只信任 resources 下的普通 node 文件。
+    return isBundledNode(bundled) ? bundled : null;
+  }
   if (isUsableNode(config.nodeBin)) {
     return config.nodeBin;
-  }
-  const bundled = bundledNodeBin();
-  if (isUsableNode(bundled)) {
-    return bundled;
   }
   const preferred = firstExisting([
     'C:\\Program Files\\nodejs\\node.exe',
@@ -188,7 +217,7 @@ function killTree(pid) {
 
 function pidFilePath() {
   try {
-    return path.join(path.dirname(configPath()), 'dsh-web.pid');
+    return path.join(path.dirname(configPath()), 'dsh-power.pid');
   } catch {
     return null;
   }
@@ -203,7 +232,8 @@ function readPidFile() {
   try {
     const value = JSON.parse(text);
     if (value
-      && value.version === 1
+      && value.version === PID_RECORD_VERSION
+      && value.profile === POWER_PROFILE
       && Number.isInteger(value.pid)
       && value.pid > 0
       && Array.isArray(value.args)) {
@@ -225,7 +255,8 @@ function writePidFile(pid, launch) {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const record = {
-    version: 1,
+    version: PID_RECORD_VERSION,
+    profile: POWER_PROFILE,
     pid,
     command: launch.command,
     args: launch.args,
@@ -500,17 +531,29 @@ class DshManager extends EventEmitter {
     }
   }
 
-  buildLaunch(config) {
+  buildLaunch(config, discovery = {}) {
     const host = normalizeLoopbackHost(config.host || '127.0.0.1');
     if (!host) {
       throw new Error(`桌面端只允许绑定 127.0.0.1 或 localhost，当前配置为 ${config.host}`);
     }
     const port = Number(config.port) || 3080;
     const workspace = config.workspace;
-    const nodeBin = resolveNodeBin(config);
-    const npxBin = resolveNpx(nodeBin);
-    const source = sourceHarnessStatus();
-    const args = ['web', '--host', host, '--port', String(port)];
+    const runtime = Object.prototype.hasOwnProperty.call(discovery, 'runtime')
+      ? discovery.runtime
+      : packagedRuntime();
+    let nodeBin;
+    if (runtime) {
+      nodeBin = resolveNodeBin(config, runtime);
+    } else if (Object.prototype.hasOwnProperty.call(discovery, 'nodeBin')) {
+      nodeBin = discovery.nodeBin;
+    } else {
+      nodeBin = resolveNodeBin(config, null);
+    }
+    const npxBin = Object.prototype.hasOwnProperty.call(discovery, 'npxBin')
+      ? discovery.npxBin
+      : resolveNpx(nodeBin);
+    const source = discovery.source || sourceHarnessStatus();
+    const args = powerProfileArgs(host, port);
 
     if (source.present) {
       if (!source.installed || !source.built) {
@@ -519,6 +562,9 @@ class DshManager extends EventEmitter {
         );
       }
       if (!nodeBin) {
+        if (runtime) {
+          throw new Error('安装包随附的 Node.js 缺失或不可用。请重新安装桌面端。');
+        }
         throw new Error('未找到 Node.js。请安装 Node.js 22.19+ 或 24+。');
       }
       return {
@@ -532,7 +578,9 @@ class DshManager extends EventEmitter {
       };
     }
 
-    const dshBin = resolveDshBin(config);
+    const dshBin = Object.prototype.hasOwnProperty.call(discovery, 'dshBin')
+      ? discovery.dshBin
+      : resolveDshBin(config);
     if (dshBin) {
       return {
         command: dshBin,
@@ -551,7 +599,7 @@ class DshManager extends EventEmitter {
 
     return {
       command: npxBin,
-      args: ['--yes', '@deepseek-ai/dsh', 'web', '--host', host, '--port', String(port)],
+      args: ['--yes', '@deepseek-ai/dsh', ...args],
       nodeBin,
       kind: 'npx',
       host,
@@ -638,9 +686,11 @@ class DshManager extends EventEmitter {
     }
 
     const config = loadConfig();
-    if (!config.workspace || !fs.existsSync(config.workspace)) {
-      throw new Error(`工作区不存在：${config.workspace || '(空)'}`);
+    if (!config.workspace) {
+      throw new Error('工作区不存在：(空)');
     }
+    const workspace = assertWorkspaceOutsideInstallation(config.workspace);
+    fs.mkdirSync(workspace, { recursive: true });
 
     try {
       await ensurePackagedHarness((line) => this.log(line));
@@ -649,14 +699,14 @@ class DshManager extends EventEmitter {
     }
 
     const port = Number(options.port) || Number(config.port) || 3080;
-    const launch = this.buildLaunch({ ...config, port });
+    const launch = this.buildLaunch({ ...config, workspace, port });
     const expectedUrl = `http://${launch.host}:${launch.port}`;
     this.host = launch.host;
     this.port = launch.port;
     this.error = '';
     this.attached = false;
     this.setState('starting', { baseUrl: expectedUrl, attached: false });
-    this.log(`工作区 ${config.workspace}`);
+    this.log(`工作区 ${workspace}`);
     this.log(`启动本机服务 ${expectedUrl}`);
 
     if (launch.kind === 'source') {
@@ -670,7 +720,7 @@ class DshManager extends EventEmitter {
     let child = null;
     try {
       child = spawnHarness(launch.command, launch.args, {
-        cwd: config.workspace,
+        cwd: workspace,
         env: this.spawnEnv(config, launch.nodeBin),
         stdio: ['ignore', 'pipe', 'pipe'],
       });

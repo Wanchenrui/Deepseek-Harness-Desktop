@@ -1,9 +1,7 @@
 const { app, dialog, globalShortcut, session } = require('electron');
 const path = require('path');
-const fs = require('fs');
-const { loadConfig, saveConfig } = require('./config');
+const { loadConfig, saveConfig, assertWorkspaceOutsideInstallation } = require('./config');
 const { DshManager, ensureOwnedPort } = require('./dsh');
-const { stripDroppedPlugins } = require('./plugins');
 const { ensureWorkspace } = require('./workspace-rpc');
 const { registerIpc } = require('./ipc');
 const { buildMenu } = require('./menu');
@@ -59,14 +57,10 @@ async function startHarness() {
     dsh.setState('starting');
     try {
       const target = await resolveLaunchTarget();
-      try {
-        stripDroppedPlugins();
-      } catch (error) {
-        dsh.log(`插件清理失败：${error.message}`, 'app');
-      }
       const url = await dsh.start(target);
-      const { workspace } = loadConfig();
+      const { workspace: configuredWorkspace } = loadConfig();
       try {
+        const workspace = assertWorkspaceOutsideInstallation(configuredWorkspace);
         await ensureWorkspace(url, workspace);
         dsh.log(`已注册工作区 ${workspace}`);
       } catch (error) {
@@ -131,8 +125,6 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     const config = loadConfig();
-    fs.mkdirSync(config.workspace, { recursive: true });
-    saveConfig({ workspace: config.workspace });
     app.setLoginItemSettings({ openAtLogin: Boolean(config.openAtLogin) });
 
     registerIpc({ dsh, startHarness: restartHarness });

@@ -77,17 +77,59 @@ test('plugin subprocess environments omit ambient credentials', () => {
   assert.deepEqual(env, { PATH: 'C:\\bin', TEMP: 'C:\\tmp' });
 });
 
-test('stale process ownership requires the recorded CLI, web args, host and port', () => {
+test('stale process ownership requires the sealed power profile, recorded CLI, host and port', () => {
   const record = {
-    version: 1,
+    version: 2,
+    profile: 'power',
     pid: 42,
     command: 'C:\\Program Files\\nodejs\\node.exe',
-    args: ['D:\\app\\apps\\cli\\lib\\bin.js', 'web', '--host', '127.0.0.1', '--port', '3080'],
+    args: ['D:\\app\\apps\\cli\\lib\\bin.js', '--profile', 'power', '--host', '127.0.0.1', '--port', '3080'],
     host: '127.0.0.1',
     port: 3080,
   };
-  const owned = '"C:\\Program Files\\nodejs\\node.exe" "D:\\app\\apps\\cli\\lib\\bin.js" web --host 127.0.0.1 --port 3080';
+  const owned = '"C:\\Program Files\\nodejs\\node.exe" "D:\\app\\apps\\cli\\lib\\bin.js" --profile power --host 127.0.0.1 --port 3080';
   assert.equal(commandLineMatchesRecord(record, owned, '127.0.0.1', 3080), true);
   assert.equal(commandLineMatchesRecord(record, 'node.exe C:\\other\\server.js --port 3080', '127.0.0.1', 3080), false);
   assert.equal(commandLineMatchesRecord(record, owned, '127.0.0.1', 3081), false);
+
+  assert.equal(commandLineMatchesRecord({ ...record, profile: 'web' }, owned, '127.0.0.1', 3080), false);
+  assert.equal(commandLineMatchesRecord({
+    ...record,
+    args: ['D:\\app\\apps\\cli\\lib\\bin.js', '--profile', 'web', '--host', '127.0.0.1', '--port', '3080'],
+  }, owned.replace('--profile power', '--profile web'), '127.0.0.1', 3080), false);
+  assert.equal(commandLineMatchesRecord(record, owned.replace('--profile power', '--profile power-shadow'), '127.0.0.1', 3080), false);
+  assert.equal(commandLineMatchesRecord(record, `${owned} --profile web`, '127.0.0.1', 3080), false);
+});
+
+test('installed and npx ownership records preserve the same sealed power profile', () => {
+  const base = {
+    version: 2,
+    profile: 'power',
+    pid: 43,
+    host: '127.0.0.1',
+    port: 3080,
+  };
+  const installed = {
+    ...base,
+    command: 'C:\\Users\\dev\\AppData\\Roaming\\npm\\dsh.cmd',
+    args: ['--profile', 'power', '--host', '127.0.0.1', '--port', '3080'],
+  };
+  assert.equal(commandLineMatchesRecord(
+    installed,
+    '"C:\\Users\\dev\\AppData\\Roaming\\npm\\dsh.cmd" --profile power --host 127.0.0.1 --port 3080',
+    '127.0.0.1',
+    3080,
+  ), true);
+
+  const npx = {
+    ...base,
+    command: 'C:\\Node\\npx.cmd',
+    args: ['--yes', '@deepseek-ai/dsh', '--profile', 'power', '--host', '127.0.0.1', '--port', '3080'],
+  };
+  assert.equal(commandLineMatchesRecord(
+    npx,
+    'C:\\Node\\npx.cmd --yes @deepseek-ai/dsh --profile power --host 127.0.0.1 --port 3080',
+    '127.0.0.1',
+    3080,
+  ), true);
 });

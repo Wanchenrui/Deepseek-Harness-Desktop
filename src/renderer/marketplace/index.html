@@ -25,7 +25,7 @@
       <p class="nav-label">状态</p>
       <div class="status-filters" role="group" aria-label="状态">
         <button type="button" class="chip active" data-status="all">全部</button>
-        <button type="button" class="chip" data-status="installable">可安装</button>
+        <button type="button" class="chip" data-status="bundle">Bundle</button>
         <button type="button" class="chip" data-status="installed">已安装</button>
       </div>
     </aside>
@@ -37,21 +37,10 @@
         <button type="button" id="refresh">刷新</button>
       </div>
       <p id="banner" class="banner" hidden></p>
+      <p class="meta">Power 产品使用固定 power profile；此目录仅供浏览，不提供安装或卸载。</p>
       <p id="meta" class="meta"></p>
       <div id="grid" class="grid"></div>
     </main>
-  </div>
-
-  <div id="dialog" class="dialog" hidden>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-      <h2 id="dialog-title">安装插件</h2>
-      <p id="dialog-body"></p>
-      <pre id="dialog-log" hidden></pre>
-      <div class="sheet-actions">
-        <button type="button" id="dialog-cancel">取消</button>
-        <button type="button" id="dialog-ok" class="primary">继续</button>
-      </div>
-    </div>
   </div>
 
   <script src="../theme.js"></script>
