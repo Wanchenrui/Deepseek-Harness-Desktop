@@ -15,6 +15,8 @@ const {
   collectFiles,
   createOwnedDeployHandle,
   removeOwnedDeploy,
+  sealOwnedDeployHandle,
+  verifyRuntimeClosure,
 } = require('./after-pack');
 
 function makeTemp(t) {
@@ -62,6 +64,35 @@ function removeTestLink(target) {
   }
 }
 
+test('runtime closure verifier runs directly with the supported Node without pnpm install', (t) => {
+  const projectDir = makeTemp(t);
+  const vendorDir = path.join(projectDir, 'vendor', 'deepseek-harness');
+  const runtimeManifest = path.join(
+    vendorDir,
+    'apps',
+    'power-desktop-runtime',
+    'package.json',
+  );
+  const verifier = path.join(vendorDir, 'scripts', 'verify-runtime-closure.ts');
+  const marker = path.join(vendorDir, 'closure-called.json');
+  write(runtimeManifest, JSON.stringify({ dependencies: {} }));
+  write(path.join(vendorDir, 'package.json'), JSON.stringify({ type: 'module' }));
+  write(verifier, [
+    "import { writeFileSync } from 'node:fs'",
+    "import { fileURLToPath } from 'node:url'",
+    "writeFileSync(fileURLToPath(new URL('../closure-called.json', import.meta.url)), JSON.stringify(process.argv.slice(2)))",
+    '',
+  ].join('\n'));
+
+  verifyRuntimeClosure(projectDir);
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), [
+    '--manifest',
+    runtimeManifest,
+  ]);
+  assert.equal(fs.existsSync(path.join(projectDir, 'node_modules', 'pnpm')), false);
+});
+
 function makeProvenanceFixture(t) {
   const projectDir = makeTemp(t);
   const vendorDir = path.join(projectDir, 'vendor', 'deepseek-harness');
@@ -76,13 +107,22 @@ function makeProvenanceFixture(t) {
     '@deepseek-ai/dsh': 'workspace:*',
     runtime: '1.0.0',
   };
+  const webPackage = JSON.stringify({
+    exports: { './dist/*': './dist/*' },
+    files: ['dist', '!dist/**/*.map'],
+    name: '@deepseek-ai/dsh-web-frontend',
+  });
   write(runtimeManifest, JSON.stringify({ dependencies }));
   write(path.join(vendorDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9\ncurrent: true\n');
   write(path.join(cliDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
   write(path.join(cliDir, 'lib', 'bin.js'), 'current cli build');
+  write(path.join(cliDir, 'lib', 'tsconfig.tsbuildinfo'), 'build-only metadata');
+  write(path.join(cliDir, 'lib', 'types', 'bin.js'), 'build-only declaration emit');
   write(path.join(cliDir, 'config', 'power.yaml'), 'profile: power\n');
+  write(path.join(vendorDir, 'apps', 'web', 'package.json'), webPackage);
   write(path.join(vendorDir, 'apps', 'web', 'dist', 'index.html'), '<main>current web build</main>');
   write(path.join(vendorDir, 'apps', 'web', 'dist', 'assets', 'index.js'), 'current web asset');
+  write(path.join(vendorDir, 'apps', 'web', 'dist', 'assets', 'index.js.map'), 'build-only source map');
 
   const snapshot = captureDeployInputs(projectDir);
   const deployDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
@@ -122,6 +162,10 @@ function makeProvenanceFixture(t) {
   write(
     path.join(nodeModules, '@deepseek-ai', 'dsh', 'config', 'power.yaml'),
     fs.readFileSync(path.join(cliDir, 'config', 'power.yaml')),
+  );
+  write(
+    path.join(nodeModules, '@deepseek-ai', 'dsh-web-frontend', 'package.json'),
+    webPackage,
   );
   write(
     path.join(nodeModules, '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'),
@@ -356,6 +400,24 @@ test('deploy provenance rejects tampered dsh lib bytes without hashing', (t) => 
     () => assertDeployProvenance(webFixture.ownedDeploy),
     /生产闭包内 Harness Web frontend dist 与本次构建输入不一致/,
   );
+
+  const mapFixture = makeProvenanceFixture(t);
+  write(
+    path.join(
+      mapFixture.deployDir,
+      'node_modules',
+      '@deepseek-ai',
+      'dsh-web-frontend',
+      'dist',
+      'assets',
+      'unexpected.js.map',
+    ),
+    'must not enter the published runtime',
+  );
+  assert.throws(
+    () => assertDeployProvenance(mapFixture.ownedDeploy),
+    /生产闭包内 Harness Web frontend dist 与本次构建输入不一致/,
+  );
 });
 
 test('owned deploy cleanup removes ordinary files without recursive rm', (t) => {
@@ -365,6 +427,82 @@ test('owned deploy cleanup removes ordinary files without recursive rm', (t) => 
   removeOwnedDeploy(ownedDeploy);
   assert.equal(fs.existsSync(deployDir), false);
   t.after(() => fs.rmSync(deployDir, { recursive: true, force: true }));
+});
+
+test('owned deploy anchor survives a deploy tool recreating its child target', (t) => {
+  const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
+  const deployDir = path.join(ownerRoot, 'runtime');
+  const ownedDeploy = createOwnedDeployHandle(ownerRoot, null, deployDir);
+  fs.mkdirSync(deployDir);
+  write(path.join(deployDir, 'before.txt'), 'before');
+  fs.rmSync(deployDir, { recursive: true, force: true });
+  write(path.join(deployDir, 'after.txt'), 'after');
+  const sealedDeploy = sealOwnedDeployHandle(ownedDeploy);
+
+  removeOwnedDeploy(sealedDeploy);
+
+  assert.equal(fs.existsSync(ownerRoot), false);
+  t.after(() => fs.rmSync(ownerRoot, { recursive: true, force: true }));
+});
+
+test('sealed deploy target rejects an ordinary directory identity swap', (t) => {
+  const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
+  const deployDir = path.join(ownerRoot, 'runtime');
+  const victimParent = makeTemp(t);
+  const victim = path.join(victimParent, 'victim');
+  write(path.join(deployDir, 'owned.txt'), 'owned');
+  write(path.join(victim, 'keep.txt'), 'must survive');
+  const sealedDeploy = sealOwnedDeployHandle(
+    createOwnedDeployHandle(ownerRoot, null, deployDir),
+  );
+  fs.renameSync(deployDir, path.join(victimParent, 'original'));
+  fs.renameSync(victim, deployDir);
+  t.after(() => fs.rmSync(ownerRoot, { recursive: true, force: true }));
+
+  assert.throws(
+    () => removeOwnedDeploy(sealedDeploy),
+    /目标身份已变化/,
+  );
+  assert.equal(fs.readFileSync(path.join(deployDir, 'keep.txt'), 'utf8'), 'must survive');
+});
+
+test('sealed deploy cleanup refuses an ordinary sibling moved into its owner root', (t) => {
+  const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
+  const deployDir = path.join(ownerRoot, 'runtime');
+  const victimParent = makeTemp(t);
+  const victim = path.join(victimParent, 'victim');
+  write(path.join(deployDir, 'owned.txt'), 'owned');
+  write(path.join(victim, 'keep.txt'), 'must survive');
+  const sealedDeploy = sealOwnedDeployHandle(
+    createOwnedDeployHandle(ownerRoot, null, deployDir),
+  );
+  const sibling = path.join(ownerRoot, 'aaa-sibling');
+  fs.renameSync(victim, sibling);
+  t.after(() => fs.rmSync(ownerRoot, { recursive: true, force: true }));
+
+  assert.throws(
+    () => removeOwnedDeploy(sealedDeploy),
+    /所有权根包含意外条目/,
+  );
+  assert.equal(fs.readFileSync(path.join(sibling, 'keep.txt'), 'utf8'), 'must survive');
+});
+
+test('sealed deploy cleanup refuses a sibling file added after target sealing', (t) => {
+  const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
+  const deployDir = path.join(ownerRoot, 'runtime');
+  write(path.join(deployDir, 'owned.txt'), 'owned');
+  const sealedDeploy = sealOwnedDeployHandle(
+    createOwnedDeployHandle(ownerRoot, null, deployDir),
+  );
+  const sibling = path.join(ownerRoot, 'late-file.txt');
+  write(sibling, 'must survive');
+  t.after(() => fs.rmSync(ownerRoot, { recursive: true, force: true }));
+
+  assert.throws(
+    () => removeOwnedDeploy(sealedDeploy),
+    /所有权根包含意外条目/,
+  );
+  assert.equal(fs.readFileSync(sibling, 'utf8'), 'must survive');
 });
 
 test('owned deploy cleanup refuses a root replaced by a junction', (t) => {
@@ -437,8 +575,19 @@ test('assembleFromDeploy copies the CLI overlay, web build, and nested runtime v
   write(path.join(deployDir, 'node_modules', 'runtime', 'node_modules', 'nested', 'index.js'), 'nested');
   write(path.join(deployDir, 'node_modules', '.pnpm', 'lock.yaml'), 'lockfileVersion: 9\n');
   write(
-    path.join(projectDir, 'vendor', 'deepseek-harness', 'apps', 'web', 'dist', 'index.html'),
+    path.join(
+      deployDir,
+      'node_modules',
+      '@deepseek-ai',
+      'dsh-web-frontend',
+      'dist',
+      'index.html',
+    ),
     '<main>power</main>',
+  );
+  write(
+    path.join(projectDir, 'vendor', 'deepseek-harness', 'apps', 'web', 'dist', 'index.html'),
+    '<main>unpublished source path</main>',
   );
 
   const copied = await assembleFromDeploy(projectDir, deployDir, harnessDest);

@@ -127,15 +127,21 @@ async function copyFiles(files, limit = 32) {
  * .pnpm junction；复制量因此与真实运行时闭包成正比。
  */
 async function assembleFromDeploy(projectDir, deployDir, harnessDest) {
-  const vendorSrc = path.join(projectDir, 'vendor', 'deepseek-harness');
   const cliSrc = path.join(deployDir, 'node_modules', '@deepseek-ai', 'dsh');
+  const webSrc = path.join(
+    deployDir,
+    'node_modules',
+    '@deepseek-ai',
+    'dsh-web-frontend',
+    'dist',
+  );
   const cliDest = path.join(harnessDest, 'apps', 'cli');
   const jobs = [
     [path.join(cliSrc, 'lib'), path.join(cliDest, 'lib'), false],
     [path.join(cliSrc, 'config'), path.join(cliDest, 'config'), false],
     [path.join(cliSrc, 'package.json'), path.join(cliDest, 'package.json'), false],
     [path.join(deployDir, 'node_modules'), path.join(harnessDest, 'node_modules'), true],
-    [path.join(vendorSrc, 'apps', 'web', 'dist'), path.join(harnessDest, 'apps', 'web', 'dist'), false],
+    [webSrc, path.join(harnessDest, 'apps', 'web', 'dist'), false],
   ];
   let total = 0;
   for (const [src, dest, skipStore] of jobs) {
@@ -229,6 +235,7 @@ function deployContract(projectDir) {
   const runtimeManifest = path.join(vendorDir, 'apps', 'power-desktop-runtime', 'package.json');
   const sharedLockfile = path.join(vendorDir, 'pnpm-lock.yaml');
   const cliDir = path.join(vendorDir, 'apps', 'cli');
+  const webDir = path.join(vendorDir, 'apps', 'web');
   const localPackage = path.join(vendorDir, 'packages', 'subprocess', 'subprocess-local');
   const expectedIgnoredBuild = `@deepseek-ai/dsh-subprocess-local@${pathToFileURL(localPackage).href}`;
   return {
@@ -238,10 +245,28 @@ function deployContract(projectDir) {
     runtimeManifest,
     sharedLockfile,
     vendorDir,
+    webDir,
   };
 }
 
-function captureExactTree(root, label) {
+function assertWebPackageContract(packageJson) {
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(packageJson, 'utf8'));
+  } catch (error) {
+    throw new Error(`无法读取 Harness Web package.json：${error.message}`);
+  }
+  const files = manifest.files;
+  if (!Array.isArray(files)
+    || files.length !== 2
+    || files[0] !== 'dist'
+    || files[1] !== '!dist/**/*.map'
+    || manifest.exports?.['./dist/*'] !== './dist/*') {
+    throw new Error('Harness Web 发布契约必须固定为 dist、排除 source map 并导出 ./dist/*');
+  }
+}
+
+function captureExactTree(root, label, mode = 'all') {
   const resolvedRoot = path.resolve(root);
   const entries = [];
 
@@ -252,10 +277,22 @@ function captureExactTree(root, label) {
     } catch (error) {
       throw new Error(`${label} 缺失或无法读取 ${current}: ${error.message}`);
     }
+    if (mode === 'top-level-js' && relative) {
+      if (relative.includes(path.sep) || !relative.endsWith('.js')) return;
+    } else if (mode === 'published-web-dist' && relative.endsWith('.map') && stat.isFile()) {
+      return;
+    } else if (mode !== 'all'
+      && mode !== 'top-level-js'
+      && mode !== 'published-web-dist') {
+      throw new Error(`${label} 使用未知的构建输入筛选模式：${mode}`);
+    }
     if (stat.isSymbolicLink()) {
       throw new Error(`${label} 包含符号链接或 junction：${current}`);
     }
     if (stat.isDirectory()) {
+      if (mode === 'top-level-js' && relative) {
+        throw new Error(`${label} 运行时入口不是普通文件：${current}`);
+      }
       entries.push(Object.freeze({ kind: 'directory', relative }));
       const names = fs.readdirSync(current).sort();
       for (const name of names) {
@@ -274,11 +311,16 @@ function captureExactTree(root, label) {
   }
 
   walk(resolvedRoot, '');
-  return Object.freeze({ entries: Object.freeze(entries), label, root: resolvedRoot });
+  return Object.freeze({ entries: Object.freeze(entries), label, mode, root: resolvedRoot });
 }
 
-function assertExactTree(targetRoot, expected, targetLabel = expected.label) {
-  const actual = captureExactTree(targetRoot, targetLabel);
+function assertExactTree(
+  targetRoot,
+  expected,
+  targetLabel = expected.label,
+  actualMode = expected.mode,
+) {
+  const actual = captureExactTree(targetRoot, targetLabel, actualMode);
   if (actual.entries.length !== expected.entries.length) {
     throw new Error(`${targetLabel} 与本次构建输入不一致：文件数量已变化`);
   }
@@ -300,17 +342,23 @@ function captureDeployInputs(projectDir) {
     cliDir,
     runtimeManifest,
     sharedLockfile,
+    webDir,
   } = deployContract(resolvedProjectDir);
+  assertWebPackageContract(path.join(webDir, 'package.json'));
   return Object.freeze({
     cliConfig: captureExactTree(path.join(cliDir, 'config'), 'Harness CLI config'),
-    cliLib: captureExactTree(path.join(cliDir, 'lib'), 'Harness CLI lib'),
+    // @deepseek-ai/dsh publishes `lib/*.js`; tsc declarations, maps and tsbuildinfo are
+    // build diagnostics rather than runtime payload and must not be compared to deploy output.
+    cliLib: captureExactTree(path.join(cliDir, 'lib'), 'Harness CLI lib', 'top-level-js'),
     cliPackage: captureExactTree(path.join(cliDir, 'package.json'), 'Harness CLI package.json'),
     projectDir: resolvedProjectDir,
     runtimeManifest: captureExactTree(runtimeManifest, 'Power Desktop runtime manifest'),
     sharedLockfile: captureExactTree(sharedLockfile, 'Harness shared lockfile'),
+    webPackage: captureExactTree(path.join(webDir, 'package.json'), 'Harness Web package.json'),
     webDist: captureExactTree(
       path.join(resolvedProjectDir, 'vendor', 'deepseek-harness', 'apps', 'web', 'dist'),
       'Harness Web frontend dist',
+      'published-web-dist',
     ),
   });
 }
@@ -325,12 +373,13 @@ function assertCurrentDeployInputs(snapshot) {
   assertExactTree(snapshot.cliPackage.root, snapshot.cliPackage);
   assertExactTree(snapshot.cliLib.root, snapshot.cliLib);
   assertExactTree(snapshot.cliConfig.root, snapshot.cliConfig);
+  assertExactTree(snapshot.webPackage.root, snapshot.webPackage);
   assertExactTree(snapshot.webDist.root, snapshot.webDist);
 }
 
 function assertCliMatchesSnapshot(cliDir, snapshot, label) {
   assertExactTree(path.join(cliDir, 'package.json'), snapshot.cliPackage, `${label} package.json`);
-  assertExactTree(path.join(cliDir, 'lib'), snapshot.cliLib, `${label} lib`);
+  assertExactTree(path.join(cliDir, 'lib'), snapshot.cliLib, `${label} lib`, 'all');
   assertExactTree(path.join(cliDir, 'config'), snapshot.cliConfig, `${label} config`);
 }
 
@@ -388,16 +437,16 @@ function applyReviewedPostinstallEffect(projectDir, deployDir) {
   }
 }
 
-function verifyRuntimeClosure(projectDir, pnpmBin) {
+function verifyRuntimeClosure(projectDir) {
   const { runtimeManifest, vendorDir } = deployContract(projectDir);
   const verifier = path.join(vendorDir, 'scripts', 'verify-runtime-closure.ts');
   if (!fs.existsSync(runtimeManifest) || !fs.existsSync(verifier)) {
     throw new Error('随附 Harness 缺少 Power Desktop 运行时 manifest 或 closure verifier');
   }
+  // Node 22.19+ can execute this erasable TypeScript directly. Avoid `pnpm exec` here:
+  // a subtree checkout may have stale install metadata, and packaging must never trigger
+  // an implicit workspace install or module purge merely to run the read-only verifier.
   execFileSync(process.execPath, [
-    pnpmBin,
-    'exec',
-    'tsx',
     verifier,
     '--manifest',
     runtimeManifest,
@@ -437,8 +486,9 @@ function isSamePath(left, right) {
   return !path.relative(left, right) && !path.relative(right, left);
 }
 
-function createOwnedDeployHandle(deployDir, sourceSnapshot) {
-  const resolved = path.resolve(deployDir);
+function createOwnedDeployHandle(ownerRoot, sourceSnapshot, deployDir = ownerRoot) {
+  const resolved = path.resolve(ownerRoot);
+  const resolvedDeploy = path.resolve(deployDir);
   const tempRoot = fs.realpathSync(os.tmpdir());
   const parent = fs.realpathSync(path.dirname(resolved));
   const stat = fs.lstatSync(resolved);
@@ -454,10 +504,16 @@ function createOwnedDeployHandle(deployDir, sourceSnapshot) {
     || !isSamePath(canonical, resolved)) {
     throw new Error(`本次构建临时目录解析到意外位置：${canonical}`);
   }
+  if (!isSamePath(resolvedDeploy, resolved)
+    && !isSamePath(path.dirname(resolvedDeploy), resolved)) {
+    throw new Error(`生产闭包目标不在本次构建所有权根内：${resolvedDeploy}`);
+  }
   return Object.freeze({
     canonical,
-    deployDir: resolved,
+    deployIdentity: isSamePath(resolvedDeploy, resolved) ? directoryIdentity(stat) : undefined,
+    deployDir: resolvedDeploy,
     identity: directoryIdentity(stat),
+    ownerRoot: resolved,
     sourceSnapshot,
     token: OWNED_DEPLOY,
   });
@@ -467,22 +523,76 @@ function assertOwnedDeployRoot(ownedDeploy) {
   if (!ownedDeploy || ownedDeploy.token !== OWNED_DEPLOY) {
     throw new Error('拒绝使用非本次进程创建的生产闭包');
   }
-  const stat = fs.lstatSync(ownedDeploy.deployDir);
+  const stat = fs.lstatSync(ownedDeploy.ownerRoot);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new Error(`生产闭包根已被链接或非目录替换：${ownedDeploy.deployDir}`);
+    throw new Error(`生产闭包所有权根已被链接或非目录替换：${ownedDeploy.ownerRoot}`);
   }
   if (!sameDirectoryIdentity(ownedDeploy.identity, directoryIdentity(stat))) {
-    throw new Error(`生产闭包根身份已变化：${ownedDeploy.deployDir}`);
+    throw new Error(`生产闭包所有权根身份已变化：${ownedDeploy.ownerRoot}`);
   }
-  const canonical = fs.realpathSync(ownedDeploy.deployDir);
+  const canonical = fs.realpathSync(ownedDeploy.ownerRoot);
   if (!isSamePath(canonical, ownedDeploy.canonical)) {
-    throw new Error(`生产闭包根解析位置已变化：${canonical}`);
+    throw new Error(`生产闭包所有权根解析位置已变化：${canonical}`);
   }
   return stat;
 }
 
-function assertDeployProvenance(ownedDeploy) {
+function assertOwnedRootContainsOnlyTarget(ownedDeploy) {
+  if (isSamePath(ownedDeploy.ownerRoot, ownedDeploy.deployDir)) return;
+  const names = fs.readdirSync(ownedDeploy.ownerRoot);
+  if (names.length !== 1
+    || !isSamePath(path.join(ownedDeploy.ownerRoot, names[0]), ownedDeploy.deployDir)) {
+    throw new Error(`生产闭包所有权根包含意外条目：${ownedDeploy.ownerRoot}`);
+  }
+}
+
+function assertOwnedDeployTarget(ownedDeploy) {
   assertOwnedDeployRoot(ownedDeploy);
+  if (!ownedDeploy.deployIdentity) {
+    throw new Error('生产闭包目标尚未封印身份');
+  }
+  assertOwnedRootContainsOnlyTarget(ownedDeploy);
+  const stat = fs.lstatSync(ownedDeploy.deployDir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`生产闭包目标已被链接或非目录替换：${ownedDeploy.deployDir}`);
+  }
+  const canonical = fs.realpathSync(ownedDeploy.deployDir);
+  if (!isPathInside(ownedDeploy.canonical, canonical, true)
+    || !isSamePath(canonical, ownedDeploy.deployDir)) {
+    throw new Error(`生产闭包目标解析到所有权根外：${canonical}`);
+  }
+  if (!sameDirectoryIdentity(ownedDeploy.deployIdentity, directoryIdentity(stat))) {
+    throw new Error(`生产闭包目标身份已变化：${ownedDeploy.deployDir}`);
+  }
+}
+
+function sealOwnedDeployHandle(ownedDeploy) {
+  assertOwnedDeployRoot(ownedDeploy);
+  assertOwnedRootContainsOnlyTarget(ownedDeploy);
+  const stat = fs.lstatSync(ownedDeploy.deployDir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`生产闭包目标不是普通目录：${ownedDeploy.deployDir}`);
+  }
+  const canonical = fs.realpathSync(ownedDeploy.deployDir);
+  if (!isPathInside(ownedDeploy.canonical, canonical, true)
+    || !isSamePath(canonical, ownedDeploy.deployDir)) {
+    throw new Error(`生产闭包目标解析到所有权根外：${canonical}`);
+  }
+  const checked = fs.lstatSync(ownedDeploy.deployDir);
+  const identity = directoryIdentity(stat);
+  if (checked.isSymbolicLink()
+    || !checked.isDirectory()
+    || !sameDirectoryIdentity(identity, directoryIdentity(checked))) {
+    throw new Error(`封印时生产闭包目标身份已变化：${ownedDeploy.deployDir}`);
+  }
+  return Object.freeze({
+    ...ownedDeploy,
+    deployIdentity: identity,
+  });
+}
+
+function assertDeployProvenance(ownedDeploy) {
+  assertOwnedDeployTarget(ownedDeploy);
   assertCurrentDeployInputs(ownedDeploy.sourceSnapshot);
   const {
     expectedIgnoredBuild,
@@ -504,13 +614,27 @@ function assertDeployProvenance(ownedDeploy) {
     ),
     ownedDeploy.sourceSnapshot.webDist,
     '生产闭包内 Harness Web frontend dist',
+    'all',
+  );
+  assertExactTree(
+    path.join(
+      ownedDeploy.deployDir,
+      'node_modules',
+      '@deepseek-ai',
+      'dsh-web-frontend',
+      'package.json',
+    ),
+    ownedDeploy.sourceSnapshot.webPackage,
+    '生产闭包内 Harness Web package.json',
+    'all',
   );
 }
 
 function createProductionDeploy(projectDir, pnpmBin, sourceSnapshot) {
   const { vendorDir } = deployContract(projectDir);
-  const deployDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
-  const ownedDeploy = createOwnedDeployHandle(deployDir, sourceSnapshot);
+  const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-power-deploy-'));
+  const deployDir = path.join(ownerRoot, 'runtime');
+  let ownedDeploy = createOwnedDeployHandle(ownerRoot, sourceSnapshot, deployDir);
   console.log(`生成 hoisted 生产依赖闭包 ${deployDir}`);
   try {
     execFileSync(process.execPath, [
@@ -532,15 +656,16 @@ function createProductionDeploy(projectDir, pnpmBin, sourceSnapshot) {
       windowsHide: true,
     });
 
+    ownedDeploy = sealOwnedDeployHandle(ownedDeploy);
     applyReviewedPostinstallEffect(projectDir, deployDir);
     assertDeployProvenance(ownedDeploy);
     return ownedDeploy;
   } catch (error) {
-    if (fs.existsSync(deployDir)) {
+    if (fs.existsSync(ownerRoot)) {
       try {
         removeOwnedDeploy(ownedDeploy);
       } catch (cleanupError) {
-        console.error(`生产闭包失败后无法清理 ${deployDir}: ${cleanupError.message}`);
+        console.error(`生产闭包失败后无法清理 ${ownerRoot}: ${cleanupError.message}`);
       }
     }
     throw error;
@@ -564,6 +689,15 @@ function assertStableDirectory(ownedDeploy, target, expectedIdentity) {
 
 function removeOwnedDeploy(ownedDeploy) {
   assertOwnedDeployRoot(ownedDeploy);
+  if (!ownedDeploy.deployIdentity) {
+    const names = fs.readdirSync(ownedDeploy.ownerRoot);
+    if (names.length) {
+      throw new Error(`未封印的生产闭包保留诊断残余：${ownedDeploy.ownerRoot}`);
+    }
+    fs.rmdirSync(longPath(ownedDeploy.ownerRoot));
+    return;
+  }
+  assertOwnedDeployTarget(ownedDeploy);
 
   function removeDirectory(current, expectedIdentity) {
     assertStableDirectory(ownedDeploy, current, expectedIdentity);
@@ -578,11 +712,21 @@ function removeOwnedDeploy(ownedDeploy) {
         if (error.code === 'ENOENT') continue;
         throw error;
       }
+      if (!isSamePath(ownedDeploy.ownerRoot, ownedDeploy.deployDir)
+        && isSamePath(current, ownedDeploy.ownerRoot)
+        && !isSamePath(child, ownedDeploy.deployDir)) {
+        throw new Error(`清理遇到所有权根意外条目，已保留残余：${child}`);
+      }
       if (stat.isSymbolicLink()) {
         throw new Error(`清理遇到符号链接或 junction，已保留残余：${child}`);
       }
       if (stat.isDirectory()) {
-        removeDirectory(child, directoryIdentity(stat));
+        const identity = directoryIdentity(stat);
+        if (isSamePath(child, ownedDeploy.deployDir)
+          && !sameDirectoryIdentity(ownedDeploy.deployIdentity, identity)) {
+          throw new Error(`清理时生产闭包目标身份已变化，已保留残余：${child}`);
+        }
+        removeDirectory(child, identity);
         continue;
       }
       if (!stat.isFile()) {
@@ -605,7 +749,7 @@ function removeOwnedDeploy(ownedDeploy) {
     fs.rmdirSync(longPath(current));
   }
 
-  removeDirectory(ownedDeploy.deployDir, ownedDeploy.identity);
+  removeDirectory(ownedDeploy.ownerRoot, ownedDeploy.identity);
 }
 
 function assertFreshTarget(root, target) {
@@ -698,7 +842,7 @@ module.exports = async function afterPack(context) {
     throw new Error('打包时未找到固定版本 pnpm，请先 npm install');
   }
   const sourceSnapshot = captureDeployInputs(projectDir);
-  verifyRuntimeClosure(projectDir, pnpmBin);
+  verifyRuntimeClosure(projectDir);
   assertCurrentDeployInputs(sourceSnapshot);
 
   const started = Date.now();
@@ -722,6 +866,25 @@ module.exports = async function afterPack(context) {
       path.join(harnessDest, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist'),
       sourceSnapshot.webDist,
       '安装包内 Harness Web frontend dist',
+      'all',
+    );
+    assertExactTree(
+      path.join(harnessDest, 'apps', 'web', 'dist'),
+      sourceSnapshot.webDist,
+      '安装包内 Harness Web dist',
+      'all',
+    );
+    assertExactTree(
+      path.join(
+        harnessDest,
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-web-frontend',
+        'package.json',
+      ),
+      sourceSnapshot.webPackage,
+      '安装包内 Harness Web package.json',
+      'all',
     );
     const release = runtimeRelease(
       context.packager.appInfo?.version || require('../package.json').version,
@@ -769,7 +932,7 @@ module.exports = async function afterPack(context) {
     mainError = error;
     throw error;
   } finally {
-    if (ownedDeploy && fs.existsSync(ownedDeploy.deployDir)) {
+    if (ownedDeploy && fs.existsSync(ownedDeploy.ownerRoot)) {
       try {
         removeOwnedDeploy(ownedDeploy);
       } catch (cleanupError) {
@@ -794,3 +957,5 @@ module.exports.createOwnedDeployHandle = createOwnedDeployHandle;
 module.exports.findFirstLink = findFirstLink;
 module.exports.readDeployMetadata = readDeployMetadata;
 module.exports.removeOwnedDeploy = removeOwnedDeploy;
+module.exports.sealOwnedDeployHandle = sealOwnedDeployHandle;
+module.exports.verifyRuntimeClosure = verifyRuntimeClosure;
