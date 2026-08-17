@@ -1,3 +1,8 @@
+const {
+  PID_RECORD_VERSION,
+  POWER_PROFILE,
+} = require('../shared/power-product');
+
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const SECRET_ENV_NAME = /(key|token|secret|password|credential|cookie|auth)/i;
 
@@ -122,11 +127,47 @@ function sameStringSet(left, right) {
 }
 
 function normalizeCommandText(value) {
-  return String(value || '').toLowerCase().replace(/\\/g, '/').replace(/\s+/g, ' ');
+  return String(value || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .toLowerCase()
+    .replace(/\\/g, '/');
+}
+
+function commandLineTokens(value) {
+  return (String(value || '').match(/"[^"]*"|'[^']*'|\S+/g) || [])
+    .map(normalizeCommandText)
+    .filter(Boolean);
+}
+
+function containsOrderedTokens(actual, expected) {
+  let cursor = 0;
+  for (const token of expected) {
+    const index = actual.indexOf(token, cursor);
+    if (index === -1) {
+      return false;
+    }
+    cursor = index + 1;
+  }
+  return true;
+}
+
+function hasSingleFlagValue(args, flag, value) {
+  const indexes = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === flag) {
+      indexes.push(index);
+    }
+  }
+  return indexes.length === 1 && args[indexes[0] + 1] === value;
 }
 
 function commandLineMatchesRecord(record, commandLine, host, port) {
-  if (!record || record.version !== 1 || !Number.isInteger(record.pid) || record.pid <= 0) {
+  if (!record
+    || record.version !== PID_RECORD_VERSION
+    || record.profile !== POWER_PROFILE
+    || !Number.isInteger(record.pid)
+    || record.pid <= 0) {
     return false;
   }
   const expectedHost = normalizeLoopbackHost(host);
@@ -134,14 +175,20 @@ function commandLineMatchesRecord(record, commandLine, host, port) {
     return false;
   }
   const args = Array.isArray(record.args) ? record.args : [];
-  const entry = args[0];
-  if (!entry || !args.includes('web')) {
+  const expectedPort = String(Number(port));
+  if (!record.command
+    || !hasSingleFlagValue(args, '--profile', POWER_PROFILE)
+    || !hasSingleFlagValue(args, '--host', expectedHost)
+    || !hasSingleFlagValue(args, '--port', expectedPort)
+    || args.includes('web')) {
     return false;
   }
-  const line = normalizeCommandText(commandLine);
-  const required = [entry, ' web ', '--host', expectedHost, '--port', String(Number(port))]
-    .map(normalizeCommandText);
-  return required.every((value) => line.includes(value));
+  const actual = commandLineTokens(commandLine);
+  const expected = [record.command, ...args].map(normalizeCommandText);
+  return hasSingleFlagValue(actual, '--profile', POWER_PROFILE)
+    && hasSingleFlagValue(actual, '--host', expectedHost)
+    && hasSingleFlagValue(actual, '--port', expectedPort)
+    && containsOrderedTokens(actual, expected);
 }
 
 module.exports = {

@@ -2,7 +2,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const PROFILE = 'web';
+const { POWER_PROFILE } = require('../shared/power-product');
+
+const PROFILE = POWER_PROFILE;
 const DROPPED = [
   '@dsh-external/dsh-genui',
   '@huanlin/dsh-plugin-yet-another-subagent',
@@ -18,16 +20,16 @@ function dshHome() {
   return path.join(os.homedir(), '.dsh');
 }
 
-function webProfileDir() {
+function powerProfileDir() {
   return path.join(dshHome(), 'profiles', PROFILE);
 }
 
 function manifestPath() {
-  return path.join(webProfileDir(), 'package.json');
+  return path.join(powerProfileDir(), 'package.json');
 }
 
 function patchPath() {
-  return path.join(webProfileDir(), 'cordis.patch.yml');
+  return path.join(powerProfileDir(), 'cordis.patch.yml');
 }
 
 function writeAtomic(file, contents) {
@@ -56,7 +58,7 @@ function stripManagedPatch() {
   return true;
 }
 
-/** Drop retired community plugins from the live web profile so they cannot boot. */
+/** Drop retired community plugins from a profile during an explicit maintenance flow. */
 function stripDroppedPlugins() {
   const file = manifestPath();
   if (!fs.existsSync(file)) {
@@ -96,7 +98,7 @@ function stripDroppedPlugins() {
 function listInstalledPlugins() {
   const file = manifestPath();
   if (!fs.existsSync(file)) {
-    return { ok: true, profile: PROFILE, profileDir: webProfileDir(), plugins: [], bundles: [] };
+    return { ok: true, profile: PROFILE, profileDir: powerProfileDir(), plugins: [], bundles: [] };
   }
   try {
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -107,7 +109,7 @@ function listInstalledPlugins() {
     return {
       ok: true,
       profile: PROFILE,
-      profileDir: webProfileDir(),
+      profileDir: powerProfileDir(),
       plugins: Object.entries(dependencies).map(([name, spec]) => ({
         name,
         spec: String(spec || ''),
@@ -117,14 +119,14 @@ function listInstalledPlugins() {
       bundles,
     };
   } catch {
-    return { ok: false, profile: PROFILE, profileDir: webProfileDir(), plugins: [], bundles: [] };
+    return { ok: false, profile: PROFILE, profileDir: powerProfileDir(), plugins: [], bundles: [] };
   }
 }
 
 module.exports = {
   PROFILE,
   DROPPED,
-  webProfileDir,
+  powerProfileDir,
   stripDroppedPlugins,
   listInstalledPlugins,
 };

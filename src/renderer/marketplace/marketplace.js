@@ -19,12 +19,6 @@ const els = {
   refresh: document.getElementById('refresh'),
   banner: document.getElementById('banner'),
   meta: document.getElementById('meta'),
-  dialog: document.getElementById('dialog'),
-  dialogTitle: document.getElementById('dialog-title'),
-  dialogBody: document.getElementById('dialog-body'),
-  dialogLog: document.getElementById('dialog-log'),
-  dialogOk: document.getElementById('dialog-ok'),
-  dialogCancel: document.getElementById('dialog-cancel'),
 };
 
 function api() {
@@ -53,7 +47,7 @@ function visibleItems() {
     if (state.status === 'installed' && !installed) {
       return false;
     }
-    if (state.status === 'installable' && (installed || !item.isBundle)) {
+    if (state.status === 'bundle' && !item.isBundle) {
       return false;
     }
     if (!q) {
@@ -114,8 +108,6 @@ function renderGrid() {
   }
   els.grid.innerHTML = items.map((item) => {
     const installed = installedName(item);
-    const canInstall = item.isBundle && !installed && !state.busy;
-    const canRemove = Boolean(installed) && !state.busy;
     return `
       <article class="card" data-id="${item.id}">
         <h3>${escapeHtml(item.repo)}</h3>
@@ -123,12 +115,10 @@ function renderGrid() {
         <div class="tags">
           <span class="tag">${escapeHtml(categoryLabel(item.category))}</span>
           <span class="tag">★ ${item.stars}</span>
-          ${item.isBundle ? '<span class="tag ok">可安装</span>' : '<span class="tag warn">非 bundle</span>'}
+          ${item.isBundle ? '<span class="tag ok">Bundle</span>' : '<span class="tag warn">非 bundle</span>'}
           ${installed ? '<span class="tag ok">已安装</span>' : ''}
         </div>
         <div class="card-actions">
-          ${canInstall ? `<button type="button" class="primary" data-act="install" data-spec="${escapeAttr(item.installSpec)}">安装</button>` : ''}
-          ${canRemove ? `<button type="button" data-act="remove" data-name="${escapeAttr(installed)}">卸载</button>` : ''}
           <button type="button" data-act="open" data-url="${escapeAttr(item.homepage)}">仓库</button>
         </div>
       </article>
@@ -160,32 +150,6 @@ function render() {
   renderGrid();
 }
 
-function showDialog({ title, body, ok = '继续', cancel = '取消', log = '' }) {
-  els.dialogTitle.textContent = title;
-  els.dialogBody.textContent = body;
-  els.dialogOk.textContent = ok;
-  els.dialogCancel.textContent = cancel;
-  els.dialogLog.hidden = !log;
-  els.dialogLog.textContent = log;
-  els.dialog.hidden = false;
-  return new Promise((resolve) => {
-    const finish = (value) => {
-      els.dialog.hidden = true;
-      els.dialogOk.onclick = null;
-      els.dialogCancel.onclick = null;
-      resolve(value);
-    };
-    els.dialogOk.onclick = () => finish(true);
-    els.dialogCancel.onclick = () => finish(false);
-  });
-}
-
-function appendLog(line) {
-  els.dialogLog.hidden = false;
-  els.dialogLog.textContent = `${els.dialogLog.textContent}${els.dialogLog.textContent ? '\n' : ''}${line}`;
-  els.dialogLog.scrollTop = els.dialogLog.scrollHeight;
-}
-
 async function loadCatalog(refresh = false) {
   state.busy = true;
   render();
@@ -208,72 +172,6 @@ async function loadCatalog(refresh = false) {
     state.busy = false;
     render();
   }
-}
-
-async function install(spec) {
-  const confirmed = await showDialog({
-    title: '安装插件',
-    body: `将从 GitHub 拉取源码并安装到 web profile：\n${spec}\n\nprepare 构建脚本会在本机、沙箱外执行。只安装你信任的仓库。默认锁定当前默认分支。`,
-    ok: '安装并重启',
-  });
-  if (!confirmed) {
-    return;
-  }
-  state.busy = true;
-  render();
-  els.dialog.hidden = false;
-  els.dialogTitle.textContent = '正在安装';
-  els.dialogBody.textContent = spec;
-  els.dialogLog.hidden = false;
-  els.dialogLog.textContent = '';
-  els.dialogOk.disabled = true;
-  els.dialogCancel.disabled = true;
-  const result = await api().installPlugin(spec);
-  els.dialogOk.disabled = false;
-  els.dialogCancel.disabled = false;
-  els.dialog.hidden = true;
-  if (result?.needsAllowBuilds) {
-    const keys = result.allowBuilds || [];
-    const again = await showDialog({
-      title: '允许构建脚本？',
-      body: `pnpm 拦截了该仓库的 prepare 脚本。同意后会把以下 key 写入 ~/.dsh/profiles/web/pnpm-workspace.yaml 并重试：\n${keys.join('\n') || '（未能解析 key，将按日志重试）'}`,
-      ok: '允许并重试',
-      log: result.log || '',
-    });
-    if (again) {
-      const retry = await api().installPlugin(spec, { allowBuilds: keys });
-      state.busy = false;
-      if (!retry?.ok) {
-        await showDialog({ title: '安装失败', body: retry?.error || '安装失败', ok: '知道了', cancel: '关闭', log: retry?.log || '' });
-      }
-      await loadCatalog(false);
-      return;
-    }
-  }
-  state.busy = false;
-  if (!result?.ok) {
-    await showDialog({ title: '安装失败', body: result?.error || '安装失败', ok: '知道了', cancel: '关闭', log: result?.log || '' });
-  }
-  await loadCatalog(false);
-}
-
-async function uninstall(name) {
-  const confirmed = await showDialog({
-    title: '卸载插件',
-    body: `从 web profile 移除 ${name}，然后重启 Harness。`,
-    ok: '卸载并重启',
-  });
-  if (!confirmed) {
-    return;
-  }
-  state.busy = true;
-  render();
-  const result = await api().uninstallPlugin(name);
-  state.busy = false;
-  if (!result?.ok) {
-    await showDialog({ title: '卸载失败', body: result?.error || '卸载失败', ok: '知道了', cancel: '关闭', log: result?.log || '' });
-  }
-  await loadCatalog(false);
 }
 
 els.categories.addEventListener('click', (event) => {
@@ -319,26 +217,10 @@ els.grid.addEventListener('click', (event) => {
   if (!button || state.busy) {
     return;
   }
-  if (button.dataset.act === 'install') {
-    install(button.dataset.spec);
-    return;
-  }
-  if (button.dataset.act === 'remove') {
-    uninstall(button.dataset.name);
-    return;
-  }
   if (button.dataset.act === 'open' && api().openExternal) {
     api().openExternal(button.dataset.url);
   }
 });
-
-if (api().onPluginProgress) {
-  api().onPluginProgress((payload) => {
-    if (payload?.line) {
-      appendLog(payload.line);
-    }
-  });
-}
 
 if (typeof window.watchShellTheme === 'function') {
   window.watchShellTheme();

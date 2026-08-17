@@ -6,7 +6,7 @@ const { app } = require('electron');
 const { loadConfig } = require('./config');
 const { resolveNodeBin, sourceHarnessStatus } = require('./dsh');
 const { projectRoot, harnessRoot } = require('./paths');
-const { DROPPED, webProfileDir, PROFILE, listInstalledPlugins } = require('./plugins');
+const { DROPPED, powerProfileDir, PROFILE, listInstalledPlugins } = require('./plugins');
 const { resolveCommitSha } = require('./marketplace-catalog');
 const { parseAllowBuilds } = require('./marketplace-allowbuilds');
 const {
@@ -96,7 +96,7 @@ function pluginEnv(nodeBin) {
 }
 
 function workspaceYamlPath() {
-  return path.join(webProfileDir(), 'pnpm-workspace.yaml');
+  return path.join(powerProfileDir(), 'pnpm-workspace.yaml');
 }
 
 function allowBuildsInWorkspace(keys) {

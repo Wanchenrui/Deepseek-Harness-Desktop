@@ -8,7 +8,7 @@
   "main": "src/main/index.js",
   "private": true,
   "scripts": {
-    "test": "node --test src/main/config.test.js src/main/marketplace-allowbuilds.test.js src/main/marketplace-categories.test.js src/main/marketplace-install.test.js src/main/security.test.js src/shared/themes.test.js",
+    "test": "node --test scripts/after-pack.test.js src/main/config.test.js src/main/dsh.test.js src/main/harness-extract.test.js src/main/marketplace-allowbuilds.test.js src/main/marketplace-categories.test.js src/main/marketplace-install.test.js src/main/sealed-marketplace.test.js src/main/security.test.js src/preload/surface.test.js src/renderer/marketplace/readonly.test.js src/shared/themes.test.js",
     "start": "node scripts/run-electron.js",
     "setup:harness": "node scripts/setup-harness.js",
     "sync:harness": "node scripts/sync-upstream.js",
